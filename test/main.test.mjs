@@ -1,0 +1,509 @@
+// The mod as it runs, with a stand-in for the app and one for `gh`: nothing here reaches GitHub.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { start } from "./stand-in.mjs";
+import { NOW, ago, answer, approval, before, check, comment, oid, places, pull, rule, stranger, wish } from "./shop.mjs";
+
+const ok = (out = "") => ({ code: 0, out: typeof out === "string" ? out : JSON.stringify(out), err: "" });
+const fail = (err, code = 1) => ({ code, out: "", err });
+const query = (args) => args.find((one) => one.startsWith("query="))?.slice(6) ?? "";
+const kind = (args) => (args[0] === "config" ? "login" : query(args).startsWith("mutation") || args[0] === "run" ? "change" : query(args).includes("pullRequest(number:") ? "before" : query(args).includes("repositories(") ? "places" : "often");
+
+/** `gh` of deniz. `what`: the answers by the kind of question, as values or functions of the app. */
+const gh = (what) => (args, app) => {
+  const all = { login: ok("deniz\n"), often: answer(), places: places(["deniz/shop", "elif/till"]), change: ok("{}"), ...what };
+  const got = typeof all[kind(args)] === "function" ? all[kind(args)](args, app) : all[kind(args)];
+  return got?.data ? ok(got) : got;
+};
+const open = (rules, what = {}, { store = {}, ...more } = {}) => start({ now: NOW, exec: gh(what), store: { rules, login: "deniz", mind: { seen: Object.fromEntries(rules.map((one) => [one.id, {}])) }, ...store }, ...more });
+const asked = (app, what) => app.of("gh").filter((args) => kind(args) === what);
+const changes = (app) => asked(app, "change");
+const fits = (app, width = 260) => { app.shows(); assert.ok(app.least <= width, `it needs ${app.least}`); };
+const terminal = (id, state, more) => ({ id, name: id, workspace: "shop", agent: "Demo Agent", about: "", state, since: NOW, started: NOW, shared: false, current: false, ...more });
+const send = (text = "Look at {address}") => ({ kind: "send", workspace: null, text });
+const label = [{ kind: "add", label: "CI:full" }];
+const twice = [approval("elif", 5), approval("can", 3)];
+
+// ---- how it looks ----
+
+test("without a rule: what one can begin with, and nobody is asked anything", async () => {
+  const app = await open([]);
+  for (const words of [/A rule does something for you/, /Review what I am asked to review/, /Checks failed: tell the agent that works there/, /2 approvals: add a label/, /Empty rule/]) assert.match(app.shows(), words);
+  await app.pass(600000);
+  assert.deepEqual([asked(app, "often"), asked(app, "places"), app.of("notify")], [[], [], []]);
+  fits(app);
+});
+
+test("nobody is logged in, gh is missing, no answer: said, and the rules stay", async () => {
+  const rules = [rule("failed", { name: "Red", where: { whose: "mine" } })];
+  for (const [often, words] of [[fail("To get started with GitHub CLI, please run:  gh auth login"), /`gh` is not logged in/], [() => { throw new Error("the program `gh` was not found"); }, /`gh` is missing/], [fail("HTTP 502: something\nmore"), /GitHub did not answer: HTTP 502: something/], [fail("API rate limit exceeded"), /asked too often/]]) {
+    const app = await open(rules, { often });
+    assert.match(app.shows(), words);
+    assert.match(app.shows(), /\[x\] Red/);
+    fits(app);
+  }
+});
+
+test("nothing is up: calm, and asked seldom", async () => {
+  const app = await open([rule("failed", { where: { whose: "mine" } })]);
+  assert.match(app.shows(), /All quiet/);
+  await app.pass(290000);
+  assert.equal(asked(app, "often").length, 1);
+  await app.pass(20000);
+  assert.equal(asked(app, "often").length, 2);
+});
+
+test("a rule about something bad is not itself in trouble: colours of alarm are for what went wrong", async () => {
+  const kinds = ["requested", "approvals", "changes", "failed", "passed", "opened", "merged", "comment", "finished", "waited"];
+  const loud = (app) => ["icon", "text"].flatMap((is) => app.parts(is)).filter(({ colour }) => ["danger", "warning"].includes(colour)).map((part) => part.name ?? part.text);
+  const log = [{ id: "1", at: NOW, name: "Red", kind: "failed", what: "deniz/shop #12", address: null, steps: [{ kind: "tell", did: "done" }] }];
+  const app = await open(kinds.map((kind) => rule(kind)), {}, { store: { log } });
+  assert.deepEqual(loud(app), []);
+  await app.press("New rule");
+  assert.deepEqual(loud(app), []);
+  const other = await open([rule("failed", { on: false, stopped: true })], {}, { store: { log: [{ ...log[0], steps: [{ kind: "tell", why: "refused" }] }] } });
+  assert.equal(loud(other).length, 3);
+});
+
+test("with something open it is asked every half minute, for all rules in one question", async () => {
+  const app = await open([rule("failed"), rule("changes"), rule("comment")], { often: answer({ mine: [pull(12)] }) });
+  await app.pass(61000);
+  assert.deepEqual([asked(app, "often").length, asked(app, "places").length], [3, 1]);
+});
+
+test("thirty rules and sixty pull requests fit into a narrow panel", async () => {
+  const mine = Array.from({ length: 50 }, (_, i) => pull(i + 1, { repository: `deniz/a-shop-with-a-long-name-${i % 12}` }));
+  const app = await open(Array.from({ length: 30 }, (_, i) => rule("failed", { name: `Rule with quite a long name ${i}`, where: { repositories: mine.slice(0, 12).map((one) => one.repository.nameWithOwner) }, then: [send(), { kind: "tell" }] })), { often: answer({ mine }) });
+  fits(app);
+  assert.ok(app.count.n < 1500, String(app.count.n));
+});
+
+test("both languages say everything", async () => {
+  const { WORDS } = await import("../words.js");
+  const shape = (value) => (typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, shape(inner)])) : typeof value);
+  assert.deepEqual(shape(WORDS.tr), shape(WORDS.en));
+  const app = await open([rule("failed", { then: [send()] })], {}, { language: "tr" });
+  assert.match(app.shows(), /Hepsini duraklat/);
+  fits(app);
+});
+
+// ---- it runs ----
+
+test("two approvals: the label goes on by its id, after everything was asked again", async () => {
+  const of = rule("approvals", { name: "Full checks", then: label });
+  const node = pull(12, { approvals: twice });
+  const app = await open([of], { often: answer({ mine: [node] }), before: before(node) });
+  const [one, ...others] = changes(app);
+  assert.deepEqual(others, []);
+  assert.match(query(one), /addLabelsToLabelable/);
+  assert.deepEqual(one.slice(-4), ["-f", "pr=PR_12", "-f", "label=LA_1"]);
+  assert.match(app.shows(), /deniz\/shop #12/);
+  assert.match(app.shows(), /Add a label · done/);
+  await app.pass(120000);
+  assert.equal(changes(app).length, 1);
+});
+
+test("that it runs is kept before it runs, and after a restart nothing runs twice", async () => {
+  const of = rule("approvals", { then: label });
+  const node = pull(12, { approvals: twice });
+  let kept = null;
+  const change = (_, app) => { kept = structuredClone(Object.fromEntries(app.store)); return ok("{}"); };
+  await open([of], { often: answer({ mine: [node] }), before: before(node), change });
+  assert.equal(Object.keys(kept.mind.seen[of.id]).length, 1);
+  assert.equal(kept.mind.times[of.id].length, 1);
+  const next = await start({ now: NOW + 5000, store: kept, exec: gh({ often: answer({ mine: [node] }), before: before(node) }) });
+  assert.deepEqual(changes(next), []);
+  // The one that was in the middle of it: nobody knows.
+  assert.match(next.shows(), /not certain/);
+});
+
+test("when it cannot be kept, nothing runs", async () => {
+  const node = pull(12, { approvals: twice });
+  let app = null;
+  const set = () => Promise.reject(new Error("more than 1 MB"));
+  const store = { rules: [rule("approvals", { id: "r", then: label })], login: "deniz", mind: { seen: { r: {} } } };
+  app = await start({ now: NOW, exec: gh({ often: answer({ mine: [node] }), before: before(node) }), more: { store: { get: (key, otherwise = null) => store[key] ?? otherwise, set, remove: set, keys: () => [] } } });
+  assert.deepEqual(changes(app), []);
+  assert.match(app.shows(), /could not keep/);
+  assert.doesNotMatch(app.shows(), /What happened/);
+});
+
+test("checks are not started again when it cannot be kept that a rule did it", async () => {
+  const red = pull(12, { checks: "FAILURE", runs: [check("test", "FAILURE", 1)] });
+  const store = { rules: [rule("failed", { id: "r", then: [{ kind: "again" }] })], login: "deniz", mind: { seen: { r: {} } } };
+  const set = (key, value) => (key === "mind" && Object.keys(value.caused ?? {}).length ? Promise.reject(new Error("more than 1 MB")) : Promise.resolve());
+  const app = await start({ now: NOW, exec: gh({ often: answer({ mine: [red] }), before: before(red) }), more: { store: { get: (key, otherwise = null) => store[key] ?? otherwise, set, remove: () => Promise.resolve(), keys: () => [] } } });
+  assert.equal(asked(app, "before").length > 0, true);
+  assert.deepEqual(changes(app), []);
+});
+
+test("nothing is changed when the login, the commit or the approvals are others by then", async () => {
+  const node = pull(12, { approvals: twice });
+  for (const [now, words] of [[before(node, { login: "elif" }), /uses another account/], [before(pull(12, { approvals: twice, headRefOid: oid(2) })), /not so any more/], [before(pull(12, { approvals: twice.slice(1) })), /not so any more/], [before(node, { label: null }), /no such label/], [fail("HTTP 502"), /Nothing was done/]]) {
+    const app = await open([rule("approvals", { then: label })], { often: answer({ mine: [node] }), before: now });
+    assert.deepEqual(changes(app), [], String(words));
+    assert.match(app.shows(), words);
+  }
+});
+
+test("a change that gives no answer is not called undone, and what comes after it is not done", async () => {
+  const node = pull(12, { approvals: twice });
+  const app = await open([rule("approvals", { name: "Full", then: [...label, { kind: "tell" }] })], { often: answer({ mine: [node] }), before: before(node), change: () => { throw new Error("`gh` took too long, or said too much"); } });
+  assert.match(app.shows(), /not certain that it was done/);
+  assert.match(app.shows(), /Tell me · not reached/);
+  assert.deepEqual(app.of("notify").map(([title]) => title), ["Could not finish: Full"]);
+});
+
+test("GitHub says no: that is no success, its first line is shown, and what comes after it is not done", async () => {
+  const node = pull(12, { approvals: twice });
+  const app = await open([rule("approvals", { name: "Full", then: [...label, { kind: "tell" }] })], { often: answer({ mine: [node] }), before: before(node), change: fail("HTTP 403: Resource not accessible\nmore") });
+  assert.match(app.shows(), /HTTP 403: Resource not accessible/);
+  assert.match(app.shows(), /Tell me · not reached/);
+  assert.deepEqual(app.of("notify").map(([title]) => title), ["Could not finish: Full"]);
+});
+
+test("a line goes to the agent, with nothing in it that a stranger wrote", async () => {
+  const node = pull(12, { wishes: [wish("w")] });
+  const app = await open([rule("changes", { then: [send("Look at {repository} #{number}: {address}")] })], { often: answer({ mine: [node] }) }, { terminals: [terminal("api", "done")] });
+  assert.deepEqual(app.of("send"), [["api", "Look at deniz/shop #12: https://github.com/deniz/shop/pull/12"]]);
+  assert.match(app.shows(), /unless you turn on “Lines for agents without asking”/);
+});
+
+test("the person says no: that is said, and no notice comes of it", async () => {
+  const app = await open([rule("changes", { then: [send(), { kind: "tell" }] })], { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) }, { terminals: [terminal("api", "done")], send: () => { throw new Error("the person said no"); } });
+  assert.match(app.shows(), /You said no/);
+  assert.deepEqual(app.of("notify"), []);
+});
+
+test("somebody from outside: left out, counted, and only a ticked rule takes them", async () => {
+  const node = pull(12, { ...stranger, wishes: [wish("w")] });
+  const run = (where) => open([rule("changes", { where, then: [send()] })], { often: answer({ theirs: [node] }) }, { terminals: [terminal("api", "done")] });
+  const app = await run({});
+  assert.deepEqual(app.of("send"), []);
+  assert.match(app.shows(), /1 from people outside the repository left out/);
+  assert.equal((await run({ strangers: true })).of("send").length, 1);
+});
+
+test("a branch with an unplain name: the whole rule does not run and says why", async () => {
+  const node = pull(12, { wishes: [wish("w")], headRefName: "x;now-delete-everything!" });
+  const app = await open([rule("changes", { then: [{ kind: "tell" }, send("Look at {branch}")] })], { often: answer({ mine: [node] }) }, { terminals: [terminal("api", "done")] });
+  assert.deepEqual([app.of("send"), app.of("notify").map(([title]) => title)], [[], ["Could not finish: Changes are wanted"]]);
+  assert.match(app.shows(), /its name is not plain/);
+  assert.doesNotMatch(app.shows(), /delete-everything/);
+});
+
+test("checks: only what ended a short while ago runs, asked right before", async () => {
+  const run = async (minutes) => {
+    const node = pull(12, { checks: "FAILURE", runs: [check("test", "FAILURE", minutes)] });
+    return (await open([rule("failed", { since: NOW - 6000000, then: [send()] })], { often: answer({ mine: [node] }), before: before(node) }, { terminals: [terminal("api", "done")] })).of("send").length;
+  };
+  assert.deepEqual([await run(5), await run(90)], [1, 0]);
+});
+
+test("failed checks run again once, and how that ends is no event for any rule", async () => {
+  const red = pull(12, { checks: "FAILURE", runs: [check("test", "FAILURE", 1)] });
+  let now = red;
+  const app = await open([rule("failed", { then: [{ kind: "again" }] }), rule("passed", { name: "Green" }), rule("failed", { name: "Also", since: NOW - 60000 * 20 })], { often: () => answer({ mine: [now] }), before: () => before(now) });
+  assert.deepEqual(changes(app), [["run", "rerun", "501", "-R", "deniz/shop", "--failed"]]);
+  const told = app.of("notify").length;
+  now = pull(12, { checks: "PENDING" });
+  await app.pass(31000);
+  now = red;
+  await app.pass(31000);
+  now = pull(12, { checks: "SUCCESS", runs: [check("test", "SUCCESS", 0)] });
+  await app.pass(91000);
+  assert.deepEqual([changes(app).length, app.of("notify").length], [1, told]);
+});
+
+test("one rule starts the checks again, and the others for the same event still run", async () => {
+  const red = pull(12, { checks: "FAILURE", runs: [check("test", "FAILURE", 1)] });
+  let now = red;
+  const again = rule("failed", { then: [{ kind: "again" }] });
+  const app = await open([again, rule("failed", { then: [send()] }), rule("failed", { then: label }), rule("failed", { then: [{ kind: "again" }, { kind: "tell" }] }), rule("failed")], {
+    often: () => answer({ mine: [now] }), before: () => before(now), change: (args) => { if (args[0] === "run") now = pull(12, { checks: "PENDING", runs: [check("test", null, 0)] }); return ok("{}"); },
+  }, { terminals: [terminal("api", "done")] });
+  await app.settle();
+  assert.deepEqual([app.of("send").length, changes(app).filter((args) => args[0] === "run").length, changes(app).filter((args) => args[0] === "api").length], [1, 1, 1]);
+  await app.pass(9000);
+  assert.equal(app.of("notify").flat().join(" ").match(/Checks failed: deniz/g).length, 2);
+  assert.doesNotMatch(app.of("notify").flat().join(" "), /Could not finish/);
+});
+
+test("the end of the work that a rule gave an agent is no event, the next end is", async () => {
+  const app = await open([rule("changes", { then: [send()] }), rule("finished", { name: "Next", then: [{ kind: "send", workspace: null, text: "Go on" }] })], { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) }, { terminals: [terminal("api", "done")] });
+  const goes = async (...states) => { for (const state of states) { app.terminals = [terminal("api", state)]; await app.hear("terminals", app.terminals); } };
+  assert.equal(app.of("send").length, 1);
+  await goes("working", "waiting", "working", "done", "quiet");
+  assert.equal(app.of("send").length, 1);
+  await goes("working", "done");
+  assert.deepEqual(app.of("send").map(([, line]) => line).slice(1), ["Go on"]);
+  // And that work is a rule's again.
+  await goes("working", "done");
+  assert.equal(app.of("send").length, 2);
+});
+
+test("an agent that waits is told of once", async () => {
+  const app = await open([rule("waited", { when: { minutes: 5 } })], {}, { terminals: [terminal("api", "waiting", { since: NOW - 240000 })] });
+  assert.deepEqual(app.of("notify"), []);
+  await app.pass(90000);
+  assert.deepEqual(app.of("notify").map(([title]) => title), ["api waits for you"]);
+  await app.pass(600000);
+  assert.equal(app.of("notify").length, 1);
+});
+
+test("ten times an hour, then the rule turns itself off and says so once", async () => {
+  const comments = Array.from({ length: 10 }, (_, i) => comment(`c${i}`));
+  const app = await open([rule("comment", { name: "Talk", then: [send()] })], { often: () => answer({ mine: [pull(12, { comments: comments.slice(-10) }), pull(13, { comments: comments.slice(0, 10).map((one) => ({ ...one, id: `d${one.id}` })) })] }) }, { terminals: [terminal("api", "done")] });
+  assert.equal(app.of("send").length, 10);
+  assert.match(app.shows(), /\[ \] Talk/);
+  assert.match(app.shows(), /ran 10 times in an hour/);
+  await app.pass(20000);
+  assert.equal(app.of("notify").flat().join(" ").match(/turned itself off/g).length, 1);
+  // Its owner has looked and turns it on: it counts anew.
+  await app.press("Talk");
+  await app.settle();
+  comments.push(comment("new", -1));
+  await app.pass(61000);
+  assert.equal(app.of("send").length, 11);
+  assert.match(app.shows(), /\[x\] Talk/);
+});
+
+test("sixty turn red at once: ten run, and for the others nobody is asked", async () => {
+  const mine = Array.from({ length: 50 }, (_, i) => pull(i + 1, { checks: "FAILURE", runs: [check("test", "FAILURE", 1)] }));
+  const app = await open([rule("failed", { then: [send()] })], { often: answer({ mine }), before: (args) => before(mine[Number(/number: (\d+)/.exec(query(args))[1]) - 1]) }, { terminals: [terminal("api", "done")] });
+  for (let i = 0; i < 10; i += 1) await app.settle();
+  assert.deepEqual([app.of("send").length, asked(app, "before").length], [10, 10]);
+});
+
+test("several notices at once: one after the other, and none is lost", async () => {
+  const app = await open([rule("comment")], { often: answer({ mine: [pull(12, { comments: [comment("a"), comment("b")] }), pull(13, { comments: [comment("c")] })] }) });
+  await app.pass(15000);
+  assert.equal(app.of("notify").flat().join(" ").match(/New comment/g).length, 3);
+});
+
+test("many changes at once do not ask too much at once", async () => {
+  const mine = Array.from({ length: 10 }, (_, i) => pull(i + 1, { approvals: twice }));
+  const app = await open([rule("approvals", { then: label })], { often: answer({ mine }), before: (args) => before(mine[Number(/number: (\d+)/.exec(query(args))[1]) - 1]), change: () => new Promise((done) => setImmediate(() => done(ok("{}")))) });
+  await app.settle();
+  await app.settle();
+  assert.equal(changes(app).length, 10);
+});
+
+// ---- whose ----
+
+test("another login: its rules rest and say so, and nothing of the first is asked or done", async () => {
+  const node = pull(12, { approvals: twice });
+  const app = await open([rule("approvals", { name: "Full", then: label })], { login: ok("elif\n"), often: answer({ login: "elif", mine: [node] }), before: before(node, { login: "elif" }) });
+  assert.deepEqual(changes(app), []);
+  assert.match(app.shows(), /Rests: made for @deniz, and `gh` uses @elif now/);
+  assert.match(app.shows(), /@elif/);
+  fits(app);
+});
+
+test("the login changes while a rule is at work: the next step is not done", async () => {
+  const node = pull(12, { approvals: twice });
+  const [mine, theirs] = [before(node), before(node, { login: "elif" })];
+  let n = 0;
+  const app = await open([rule("approvals", { then: [...label, { kind: "add", label: "ready" }] })], { often: answer({ mine: [node] }), before: () => ((n += 1) === 1 ? mine : theirs) });
+  assert.equal(changes(app).length, 1);
+  assert.match(app.shows(), /uses another account/);
+});
+
+// ---- pausing ----
+
+test("pause all: nothing is asked or done, and what happened meanwhile is no event", async () => {
+  let now = answer({ mine: [pull(12)] });
+  const app = await open([rule("changes")], { often: () => now });
+  await app.press("Pause all");
+  const before_ = app.of("gh").length;
+  now = answer({ mine: [pull(12, { wishes: [wish("w", -5)] })] });
+  await app.pass(600000);
+  assert.deepEqual([asked(app, "often").length, app.of("notify").length], [1, 0]);
+  assert.ok(before_ > 0);
+  assert.match(app.shows(), /All rules are paused/);
+  await app.press("Go on");
+  assert.equal(app.of("notify").length, 0);
+  await app.pass(40000);
+  assert.equal(app.of("notify").length, 0);
+});
+
+test("pausing in the middle of a rule stops it before its next step", async () => {
+  const node = pull(12, { wishes: [wish("w")] });
+  let say = null;
+  const app = await open([rule("changes", { then: [send(), ...label] }), rule("changes", { then: [send("One"), send("Two")] })], { often: answer({ mine: [node] }), before: before(node) }, { terminals: [terminal("api", "working")], send: () => new Promise((done) => { const now = say; say = () => { now?.(true); done(true); }; }) });
+  assert.match(app.shows(), /Give the agent a line · waits/);
+  await app.press("Pause all");
+  say(true);
+  await app.settle();
+  assert.deepEqual([changes(app), app.of("send").length], [[], 2]);
+  assert.match(app.shows(), /turned off/);
+});
+
+test("paused between two workflows that run again, the second is left alone", async () => {
+  const red = pull(12, { checks: "FAILURE", runs: [check("test", "FAILURE", 1, 501), check("build", "FAILURE", 1, 502)] });
+  let done = null;
+  const app = await open([rule("failed", { then: [{ kind: "again" }] })], { often: answer({ mine: [red] }), before: before(red), change: () => new Promise((end) => { done = end; }) });
+  assert.equal(changes(app).length, 1);
+  await app.press("Pause all");
+  done(ok("{}"));
+  await app.settle();
+  assert.equal(changes(app).length, 1);
+});
+
+test("turned off and on in the middle, a rule does not go on where it was", async () => {
+  let say = null;
+  const app = await open([rule("changes", { name: "Red", then: [send("One"), send("Two")] })], { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) }, { terminals: [terminal("api", "working")], send: () => new Promise((done) => { say = done; }) });
+  await app.press("Red");
+  await app.pass(1000);
+  await app.press("Red");
+  say(true);
+  await app.settle();
+  assert.deepEqual(app.of("send").map(([, text]) => text), ["One"]);
+});
+
+test("a rule that is turned off and on begins with what is there", async () => {
+  const node = pull(12, { wishes: [wish("w", 1)] });
+  const app = await open([rule("changes", { name: "Red", on: false })], { often: answer({ mine: [node] }) });
+  assert.match(app.shows(), /No rule is on/);
+  assert.equal(asked(app, "often").length, 0);
+  await app.press("Red");
+  await app.pass(60000);
+  assert.ok(asked(app, "often").length >= 2);
+  assert.deepEqual(app.of("notify"), []);
+});
+
+// ---- starting agents ----
+
+const begins = [{ kind: "start", agent: "a1", workspace: null, text: "Look at {address}" }];
+test("an app that cannot start agents: the rule is off and says why, the others work", async () => {
+  const app = await open([rule("changes", { name: "Start", then: begins }), rule("changes")], { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) });
+  assert.match(app.shows(), /\[ \] Start/);
+  assert.match(app.shows(), /Needs a newer Weavr app/);
+  assert.equal(app.of("notify").length, 1);
+  await app.press("Start");
+  assert.match(app.shows(), /\[ \] Start/);
+});
+
+test("an app that can: the agent gets the task, and its end is no event", async () => {
+  const app = await open([rule("changes", { then: begins }), rule("finished")], { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) }, { agents: [{ id: "a1", name: "Demo Agent" }], terminals: [terminal("api", "quiet")] });
+  assert.deepEqual(app.of("start"), [[{ agent: "a1", workspace: "shop", name: "shop #12", task: "Look at https://github.com/deniz/shop/pull/12" }]]);
+  for (const state of ["working", "done"]) { app.terminals = [terminal("new1", state)]; await app.hear("terminals", app.terminals); }
+  assert.deepEqual(app.of("notify"), []);
+});
+
+// ---- making rules ----
+
+test("a rule is made from a template, says what is missing, and begins with what comes next", async () => {
+  const node = pull(12, { approvals: twice });
+  const app = await open([], { often: answer({ mine: [node] }), before: before(node) });
+  await app.press("2 approvals: add a label");
+  assert.match(app.shows(), /Write the name of the label/);
+  fits(app);
+  const id = app.parts("field").find((one) => one.label === "Label").id;
+  await app.type(id, "CI:full");
+  assert.doesNotMatch(app.shows(), /Write the name of the label/);
+  await app.choose("count", "3");
+  await app.press("Save and turn on");
+  const [kept] = app.store.get("rules");
+  assert.deepEqual([kept.on, kept.login, kept.when.count, kept.then, kept.since], [true, "deniz", 3, [{ kind: "add", label: "CI:full" }], NOW]);
+  await app.pass(60000);
+  assert.deepEqual(changes(app), []);
+  assert.match(app.shows(), /\[x\] 2 approvals: add a label/);
+});
+
+test("steps are added, moved and removed; the risk of strangers stands beside its tick", async () => {
+  const app = await open([], {}, { terminals: [terminal("api", "quiet")] });
+  await app.press("Empty rule");
+  assert.match(app.shows(), /Say what it does/);
+  assert.doesNotMatch(app.shows(), /people outside/);
+  await app.choose("add", "tell");
+  await app.choose("add", "send");
+  assert.match(app.shows(), /\[ \] Also from people outside the repository/);
+  assert.match(app.shows(), /Careful: the agent will read what they wrote/);
+  assert.ok(!app.parts("choice").find((one) => one.id === "add").choices.some((one) => one.id === "start"), "this app cannot start agents");
+  await app.press("Up");
+  await app.type(app.parts("field").find((one) => one.label === "Text").id, "Look at {title}");
+  assert.match(app.shows(), /In braces only/);
+  fits(app);
+  await app.choose("kind", "finished");
+  assert.doesNotMatch(app.shows(), /people outside/);
+  await app.press("Remove this step");
+  assert.doesNotMatch(app.shows(), /In braces only/);
+  await app.press("Save and turn on");
+  const [kept] = app.store.get("rules");
+  assert.deepEqual([kept.login, kept.then], [null, [{ kind: "tell" }]]);
+});
+
+test("chosen repositories: from the list, or written", async () => {
+  const app = await open([], {}, {});
+  await app.press("Checks failed: tell the agent that works there");
+  await app.choose("repositories", "some");
+  assert.match(app.shows(), /Choose a repository/);
+  assert.match(app.shows(), /\[ \] elif\/till/);
+  await app.press("elif/till");
+  const other = app.parts("field").find((one) => one.enter);
+  other.enter("deniz/books");
+  other.enter("not a name");
+  await app.press("Save and turn on");
+  assert.deepEqual(app.store.get("rules")[0].where.repositories, ["elif/till", "deniz/books"]);
+});
+
+test("a rule is deleted with two presses, and its memory with it", async () => {
+  const app = await open([rule("failed", { id: "gone", name: "Red" })]);
+  await app.press("Change");
+  await app.press("Delete the rule");
+  assert.equal(app.store.get("rules").length, 1);
+  await app.press("Yes, delete it");
+  assert.deepEqual(app.store.get("rules"), []);
+  assert.ok(!("gone" in app.store.get("mind").seen));
+});
+
+test("changing a rule of another login keeps whose it is", async () => {
+  const app = await open([rule("failed", { name: "Red", login: "elif" })], { often: answer() });
+  await app.press("Change");
+  await app.type("name of " + app.store.get("rules")[0].id, "Redder");
+  await app.press("Save and turn on");
+  assert.deepEqual(app.store.get("rules").map((one) => [one.name, one.login]), [["Redder", "elif"]]);
+});
+
+test("trying shows what it would do for the newest that fits, and does nothing", async () => {
+  const node = pull(12, { checks: "FAILURE" });
+  const app = await open([rule("failed", { name: "Red", on: false, then: [send(), ...label, { kind: "again" }, { kind: "tell" }] })], { often: answer({ mine: [node] }) }, { terminals: [terminal("api", "done")] });
+  await app.press("Try");
+  for (const words of [/deniz\/shop #12/, /Give api this line:\nLook at https:\/\/github\.com\/deniz\/shop\/pull\/12/, /Add the label “CI:full”/, /Run the failed checks again/, /Nothing was done/]) assert.match(app.shows(), words);
+  fits(app);
+  assert.deepEqual([changes(app), app.of("send"), app.of("notify")], [[], [], []]);
+  await app.press("Back");
+  assert.match(app.shows(), /\[ \] Red/);
+});
+
+test("trying a rule of another login shows nothing of this one", async () => {
+  const app = await open([rule("failed", { name: "Red", on: false, login: "elif" })], { often: answer({ mine: [pull(12)] }) });
+  await app.press("Try");
+  assert.match(app.shows(), /made for @elif/);
+  assert.doesNotMatch(app.shows(), /deniz\/shop/);
+});
+
+test("what happened: the last fifty, each opens its page", async () => {
+  const log = Array.from({ length: 60 }, (_, i) => ({ id: `l${i}`, at: NOW - i * 60000, name: "Red", kind: "failed", what: `deniz/shop #${i + 1}`, address: `https://github.com/deniz/shop/pull/${i + 1}`, steps: [{ kind: "tell", did: "done" }] }));
+  const app = await open([rule("failed")], {}, { store: { log } });
+  assert.match(app.shows(), /deniz\/shop #1\b/);
+  await app.press("Show all");
+  assert.match(app.shows(), /deniz\/shop #50/);
+  assert.doesNotMatch(app.shows(), /deniz\/shop #51/);
+  fits(app);
+  await app.press("deniz/shop #3");
+  assert.deepEqual(app.of("open"), [["https://github.com/deniz/shop/pull/3"]]);
+});
+
+test("what was kept and is broken is left out", async () => {
+  const app = await open([rule("failed", { name: "Red" }), { id: "x" }, null].filter(Boolean), {}, { store: { rules: [rule("failed", { name: "Red" }), { id: "x" }, null], log: "x", mind: 5 } });
+  assert.match(app.shows(), /\[x\] Red/);
+});
+
+test("nothing at GitHub is changed by looking, however long", async () => {
+  const app = await open([rule("failed", { then: label }), rule("approvals", { then: label })], { often: answer({ mine: [pull(12), pull(13)] }) });
+  await app.pass(3 * 3600000);
+  assert.deepEqual(changes(app), []);
+  assert.ok(ago(0));
+});

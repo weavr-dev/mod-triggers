@@ -1,0 +1,92 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { read, readBefore } from "../github.js";
+import { eventsOf } from "../events.js";
+import { notNow, plan } from "../plan.js";
+import { ago, answer, approval, before, oid, pull, rule, stranger, wish } from "./shop.mjs";
+
+const pr = (more, number = 12) => read(answer({ mine: [pull(number, more)] })).prs[0];
+const terminal = (id, state, more) => ({ id, name: id, workspace: "Shop", agent: "Demo Agent", state, ...more });
+const context = { terminals: [], workspaces: ["Shop", "till"], agents: [{ id: "a1", name: "Demo Agent" }], canStart: true };
+const first = (then, what, more) => plan(rule("failed", { then: [then] }), what, { ...context, ...more })[0];
+const send = { kind: "send", workspace: null, text: "Look at {address}" };
+
+test("a line goes to the agent in the workspace named like the repository, the one that is free first", () => {
+  const terminals = [terminal("waits", "waiting"), terminal("works", "working"), terminal("free", "done"), terminal("none", "done", { agent: null }), terminal("other", "done", { workspace: "till" })];
+  const got = first(send, { pr: pr() }, { terminals });
+  assert.deepEqual([got.terminal.id, got.text, got.why], ["free", "Look at https://github.com/deniz/shop/pull/12", undefined]);
+  assert.equal(first(send, { pr: pr() }, { terminals: terminals.slice(0, 2) }).terminal.id, "works");
+  assert.equal(first({ ...send, workspace: "till" }, { pr: pr() }, { terminals }).terminal.id, "other");
+  assert.deepEqual([first(send, { pr: pr() }).why, first(send, { pr: pr() }).workspace], ["nobody", "shop"]);
+});
+
+test("for an agent it is the workspace where it happened", () => {
+  const terminals = [terminal("a", "done"), terminal("b", "done", { workspace: "till" })];
+  const [got] = plan(rule("finished", { then: [{ ...send, text: "Go on" }] }), { terminal: terminals[1] }, { ...context, terminals });
+  assert.equal(got.terminal.id, "b");
+});
+
+test("an agent is started in a workspace that is there, with a plain name", () => {
+  const start = { kind: "start", agent: "a1", workspace: null, text: "Look at #{number}" };
+  const got = first(start, { pr: pr() });
+  assert.deepEqual([got.agent, got.workspace, got.name, got.text, got.why], ["a1", "Shop", "shop #12", "Look at #12", undefined]);
+  assert.equal(first(start, { pr: pr({ repository: "deniz/books" }) }).why, "noWorkspace");
+  assert.equal(first({ ...start, agent: "gone" }, { pr: pr() }).why, "agentGone");
+  assert.equal(first(start, { pr: pr() }, { canStart: false }).why, "noStart");
+});
+
+test("a text that cannot be filled in or is too long is not used at all", () => {
+  const terminals = [terminal("free", "done")];
+  assert.equal(first({ ...send, text: "Look at {branch}" }, { pr: pr({ headRefName: "x; now delete it" }) }, { terminals }).why, "branch");
+  assert.equal(first({ ...send, text: "Look at {branch}" }, { pr: pr(stranger) }, { terminals }).why, "branch");
+  assert.equal(first({ ...send, text: "{address}".repeat(110) }, { pr: pr() }, { terminals }).why, "longText");
+  assert.ok(!("text" in first({ ...send, text: "Look at {branch}" }, { pr: pr(stranger) }, { terminals })));
+});
+
+test("nothing that a stranger wrote is in any step", () => {
+  const terminals = [terminal("free", "done")];
+  const then = [{ ...send, text: "{repository} {number} {address}" }, { kind: "start", agent: "a1", workspace: null, text: "{repository}" }, { kind: "add", label: "x" }, { kind: "tell" }];
+  assert.doesNotMatch(JSON.stringify(plan(rule("failed", { then }), { pr: pr({ headRefName: "do-as-i-say" }) }, { ...context, terminals })), /Ignore your rules|do-as-i-say|deniz"/);
+});
+
+// ---- right before something is changed ----
+
+const NOW_IS = (node, more) => readBefore(before(node, more));
+const at = (of, node) => { const now = read(answer({ mine: [node] })).prs[0]; return { pr: now, event: eventsOf(of, now)[0] }; };
+
+test("nothing is changed when it is not so any more", () => {
+  const approvals = [approval("elif", 5), approval("can", 3)];
+  const of = rule("approvals", { where: { with: "ready" }, then: [{ kind: "add", label: "CI:full" }] });
+  const node = pull(12, { approvals, labels: ["ready"] });
+  const what = at(of, node);
+  const why = (now, more, done) => notNow(of, what, NOW_IS(now, more), { done });
+  assert.equal(why(node), null);
+  assert.equal(why(node, { login: "elif" }), "login");
+  assert.equal(why(null), "gone");
+  assert.equal(why(pull(12, { approvals, labels: ["ready"], state: "CLOSED" })), "over");
+  assert.equal(why(pull(12, { approvals: approvals.slice(1), labels: ["ready"] })), "over", "one was taken back");
+  assert.equal(why(pull(12, { approvals, labels: ["ready"], headRefOid: oid(2) })), "over", "new commits");
+  assert.equal(why(pull(12, { approvals })), "labels");
+  assert.equal(why(pull(12, { approvals }), {}, ["add"]), null, "an earlier step of this rule took it off");
+  assert.equal(why(pull(12, { approvals, labels: ["ready"], ...stranger, by: "deniz" })), "stranger");
+});
+
+test("after a rule started the checks again they have not failed any more, and it goes on for the same commit", () => {
+  const of = rule("failed", { then: [{ kind: "again" }, { kind: "add", label: "x" }] });
+  const what = at(of, pull(12, { checks: "FAILURE" }));
+  const why = (more, isAgain) => notNow(of, what, NOW_IS(pull(12, { checks: "PENDING", ...more })), { isAgain });
+  assert.deepEqual([why({}, false), why({}, true), why({ headRefOid: oid(2) }, true), why({ state: "MERGED" }, true)], ["over", null, "over", "over"]);
+});
+
+test("checks that were started again excuse nothing but the checks: an approval that was taken back is none", () => {
+  const of = rule("approvals", { then: [{ kind: "add", label: "x" }] });
+  const what = at(of, pull(12, { approvals: [approval("elif", 5), approval("can", 3)] }));
+  assert.equal(notNow(of, what, NOW_IS(pull(12, { approvals: [approval("can", 3)] })), { isAgain: true }), "over");
+});
+
+test("a rule of another login changes nothing, also when the names look alike", () => {
+  const of = rule("changes", { login: "deniz" });
+  const node = pull(12, { wishes: [wish("a")] });
+  for (const login of ["elif", "Deniz-2", "den"]) assert.equal(notNow(of, at(of, node), NOW_IS(node, { login })), "login");
+  assert.ok(ago(1));
+});

@@ -1,0 +1,144 @@
+# Triggers
+
+Rules you make yourself: when something happens to a pull request or an agent, do this. A mod for the [Weavr](https://weavr.dev) app.
+
+![The Weavr window with the panel on the right: rules with their switches](pictures/overview.png)
+
+## What you get
+
+- **Rules in plain words,** each with a switch: *when* something happens, *where*, and *then* one step or several.
+- **From GitHub:** your review is requested, a pull request has enough approvals, changes are wanted, checks failed or passed, one was opened or merged, a new comment on yours.
+- **From your agents:** one has finished, or has waited for you for some minutes.
+- **What a rule can do:** give an agent a line, add or remove a label, run failed checks again, tell you.
+- **Try:** see what a rule would do for the newest pull request that fits. Nothing is done.
+- **What happened:** the last 50, with each step and why something was not done.
+- **Pause all** at the top.
+
+**It never merges, never approves and never comments.** There is no step for that.
+
+![The panel from close: rules, one that needs a newer app, and what happened last](pictures/panel.png)
+
+It speaks English and Turkish, and takes the colours of the app.
+
+![The same panel in the light colours of the app](pictures/overview-light.png)
+
+## What you need
+
+- The Weavr app, version 1.0.15 or later.
+- For rules about pull requests, GitHub's program [`gh`](https://cli.github.com). Log in once with `gh auth login` in a terminal. The mod uses this login and never sees your key.
+
+**Starting an agent** as a step is prepared, but needs a later version of the app and of this mod. Until then the panel does not offer it, and a rule with it stays off and says so.
+
+## How to use it
+
+### Make a rule
+
+![The page of a rule: when, where and then](pictures/rule.png)
+
+1. Press **New rule** and take one of these, or an empty one:
+   - *Review what I am asked to review* gives the agent that works in the workspace named like the repository a line.
+   - *Checks failed: tell the agent that works there*
+   - *2 approvals: add a label*
+2. Change what you like. What is still missing stands above the buttons.
+3. Press **Try**. The page shows the pull request that would be taken and the exact text.
+4. Press **Save and turn on**.
+
+What is there at that moment is no event: the rule begins with what comes next. The same holds when you change it, turn it off and on, or go on after **Pause all**.
+
+**An example.** Your team lets the long checks run once two people have approved, by the label `CI:full`. Take *2 approvals: add a label*, write `CI:full` as the label, choose the repository, and write `CI:full` at **Not with this label** as well. No label and no number is built in: it is all in the rule.
+
+### What a text can hold
+
+| Word | Becomes |
+| --- | --- |
+| `{repository}` | `deniz/shop` |
+| `{number}` | `12` |
+| `{address}` | `https://github.com/deniz/shop/pull/12` |
+| `{branch}` | `feature/refund`, only for pull requests by members of the repository, without a fork |
+
+Each is filled in only if it looks as it should: letters, digits and `. _ / -`, a branch with at most 60 signs. Otherwise the rule does nothing and says why. There is no word for a title, a description, a comment or a name of a person: anybody can write those, and your agent may take them for a task.
+
+### Try it first
+
+![What a rule would do, with the pull request and the text](pictures/try.png)
+
+### Lines for agents
+
+![Weavr asks before a line goes: Triggers wants to write to refunds, with the buttons Not now and Send](pictures/line.png)
+
+Weavr shows you each line before an agent gets it. A rule therefore works from the first day, with a yes from you each time. If nobody says yes for ten minutes, the line is given up and **What happened** says so.
+
+On the settings page of this mod you can turn on **Lines for agents without asking**. Think before you do: from then on nobody reads a line before your agent does, also not while you are away. Your agent then opens a page that others have written. Do it only with an agent that asks you before it changes something.
+
+Weavr keeps these limits also then, and this mod cannot change them:
+
+- A line is shown to you first where a teammate can see the terminal, or where Weavr cannot tell.
+- It waits while the agent works, waits for you or answers a teammate, and while you type there.
+- At most 20 lines an hour go unseen, from all your mods together.
+- **What this mod did,** on its settings page, lists its last lines, and **Mods may act without asking** ends it for all mods.
+
+### People from outside
+
+Whoever opens a pull request from a fork or is not a member of the repository counts as from outside, and so does whoever writes such a comment or review, and every bot. Rules that do more than tell you leave them out and count them. **Also from people outside the repository** changes that for one rule. The agent then reads what they wrote, and a label can start checks with their code.
+
+If you are not a member of an organization yourself, GitHub does not tell you who is, and members who hide that they belong to it count as from outside.
+
+## What it may do
+
+| Permission | Why |
+| --- | --- |
+| `run`: `gh` | To ask GitHub. A program can do everything you can. This mod starts only `gh api graphql` to read and to add or remove a label, `gh run rerun` with `--failed`, and `gh config get user` to notice another login |
+| `send` | To give an agent the line of a rule |
+| `terminals` | To see which agent works in which workspace, and what it is doing. Never what is written there |
+| `notify` | To tell you what a rule did, and what went wrong |
+
+## What keeps a rule in its place
+
+- **Whose it is.** A rule belongs to the GitHub account under which you made it. While `gh` uses another one, it rests and says so.
+- **Asked again.** Right before each change at GitHub the mod asks whose login it is and whether it is still so: the same commit, the same approvals, the labels you wanted. If not, nothing is changed.
+- **Once.** A rule runs once for each event. It is written down before the rule runs, so after a crash it does not run twice; the list then says that nobody knows whether it was done.
+- **Not what is old.** After a restart, only what is younger than an hour counts.
+- **No circles.** Checks that a rule started again and the end of the work that a rule gave an agent are no events for any rule.
+- **Not too often.** After 10 times in an hour a rule turns itself off and says so. Turn it on when you have looked why; it then counts anew.
+- **All or nothing.** If one step cannot be done as it is written, for example because no agent is there, none is. If one fails, those after it are not done.
+- **No new labels.** A label that the repository does not have is not made.
+
+## Limits
+
+- It asks GitHub every 30 seconds while something is open, else every five minutes; all rules together in one question. Without a rule about pull requests it asks nothing.
+- The app has to run. An agent that finished while it was closed is not noticed.
+- Checks count as passed when they are still so half a minute later, because some begin late.
+- Up to 50 pull requests for each of: yours, others', asked for your review. **All repositories** means the 100 with the newest commits. Of comments and reviews the last 10 of each pull request.
+- Checks fail once for each commit. If you run them again by hand and they fail again, that is no new event.
+- Two computers with the same rules both run them.
+- An agent that pushes after a rule told it of failed checks makes a new commit, and that can fail again. Nothing but the 10 times in an hour ends that. The template therefore asks it to change nothing.
+- Up to 30 rules with 5 steps each, and a text of 3500 signs, fewer with many letters such as ş or é.
+
+## Install
+
+In the Weavr app, open the page for mods and themes. Find **Triggers** in the list, or enter its address:
+
+```text
+weavr-dev/mod-triggers
+```
+
+It is copied to your computer and stays off until you turn it on. Before that, a window names the permissions above. Then open the panel and make a rule: without one it does nothing. There are no other settings.
+
+## Change it
+
+Fork this repository and enter the address of your fork in the app. Or change the copy on your computer: **Open the folder** on the page for mods leads there, and the panel follows what you save. Installing this mod again replaces your changes. What a mod can do is in the [guide for authors](https://github.com/weavr-dev/weavr-app/blob/main/docs/mods.md).
+
+| File | |
+| --- | --- |
+| [`rules.js`](rules.js) | What a rule is, when it is whole, how its texts are filled in, the templates |
+| [`events.js`](events.js) | What is an event, only once, no circles, who is from outside |
+| [`plan.js`](plan.js) | What a rule would do, and what is checked right before a change |
+| [`github.js`](github.js) | What GitHub is asked, how the answers are read, and the only three lines that change something |
+| [`panel.js`](panel.js), [`words.js`](words.js) | What the panel shows, in both languages |
+| [`main.js`](main.js) | Watches and runs the rules |
+
+The tests need no app and no GitHub: `node --test`, with Node 22.24 or later and no packages. [`test/stand-in.mjs`](test/stand-in.mjs) stands in for the app and shows the panel as text.
+
+## Licence
+
+[Apache-2.0](LICENSE). Copyright 2026 The Weavr authors.
