@@ -51,8 +51,11 @@ let looked = 0;
 let looking = false;
 let isWanted = false;
 let soon = null;
-/** The agents that can be started; `null` where a mod cannot do that. */
-let agents = null;
+/** The agents that can be started; `null` where a mod cannot do that. Asked for each time: the app
+ * has none to tell for a moment after the mod has started. */
+const agents = () => { try { return weavr.agents(); } catch { return null; } };
+/** So long, in seconds, it is waited for them before the first look. */
+const AGENTS_COME = 10;
 
 // ---- the page ----
 
@@ -66,7 +69,7 @@ let number = 0;
 /** What the app lets this mod do now, `start` and `lines`, each `no`, `asks` or `unseen`. An app
  * that does not say it gives nothing here. */
 const may = () => weavr.may ?? {};
-const canStart = () => agents !== null && may().start !== "no";
+const canStart = () => agents() !== null && may().start !== "no";
 const isActive = (rule) => rule.on && !problems(rule).length && (canStart() || !startsAgent(rule));
 const nameOf = (rule) => rule.name.trim() || words().kinds[rule.when.kind];
 
@@ -245,7 +248,7 @@ const isStill = (rule) => {
   const now = rules.find((one) => one.id === rule.id);
   return !paused && now?.since === rule.since && Boolean(now.on || now.stopped);
 };
-const context = () => ({ terminals: weavr.terminals(), workspaces, agents: agents ?? [], canStart: canStart() });
+const context = () => ({ terminals: weavr.terminals(), workspaces, agents: agents() ?? [], canStart: canStart() });
 
 /** The one way in which something at GitHub is changed. */
 async function change(rule, line) {
@@ -486,7 +489,7 @@ const does = {
   other: (name) => { if (isPlace(name.trim())) does.place(name.trim(), true); },
   find: (text) => { find = text; },
   add(kind) {
-    const more = { send: { workspace: null, text: "" }, start: { agent: agents?.[0]?.id ?? "", workspace: null, text: "" }, add: { label: "" }, remove: { label: "" } }[kind];
+    const more = { send: { workspace: null, text: "" }, start: { agent: agents()?.[0]?.id ?? "", workspace: null, text: "" }, add: { label: "" }, remove: { label: "" } }[kind];
     edit({ then: [...draft.then, ...withKeys([{ kind, ...more }])] });
   },
   step: (key, more) => edit({ then: draft.then.map((step) => (step.key === key ? { ...step, ...more } : step)) }),
@@ -518,18 +521,20 @@ const does = {
 
 weavr.view(() =>
   draw({
-    page, rules, paused, log, login, places, trouble, looked, agents: agents ?? [], workspaces, find, isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
+    page, rules, paused, log, login, places, trouble, looked, agents: agents() ?? [], workspaces, find, isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
     draft: draft && { ...draft, problems: problems(whole()) }, canStart: canStart(), isActive, nameOf, may: may(), reason,
-    templates: templates(weavr.language, { agent: agents?.[0]?.id, canStart: canStart() }), words: words(), now: Date.now(),
+    templates: templates(weavr.language, { agent: agents()?.[0]?.id, canStart: canStart() }), words: words(), now: Date.now(),
   }, does));
 
 async function begins() {
-  if (typeof weavr.start === "function") agents = await Promise.resolve().then(() => weavr.agents()).catch(() => null);
   // Once the app can start agents, such a rule does not begin with it by itself.
   if (!canStart() && rules.some((rule) => rule.on && startsAgent(rule))) setRules(rules.map((rule) => (startsAgent(rule) ? { ...rule, on: false } : rule)));
   weavr.on("terminals", watch);
   setInterval(watch, OFTEN);
   setInterval(follow, OFTEN);
+  // An event of this moment would find no agent to start, and be over.
+  const isWaiting = () => canStart() && !agents().length && rules.some((rule) => rule.on && startsAgent(rule));
+  for (let i = 0; i < AGENTS_COME && isWaiting(); i += 1) await new Promise((done) => setTimeout(done, 1000));
   look();
   watch();
 }

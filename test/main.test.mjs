@@ -378,7 +378,7 @@ const begins = [{ kind: "start", agent: "a1", workspace: null, text: "Look at {a
 test("an app that cannot start agents: the rule is off and says why, the others work", async () => {
   const app = await open([rule("changes", { name: "Start", then: begins }), rule("changes")], { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) });
   assert.match(app.shows(), /\[ \] Start/);
-  assert.match(app.shows(), /Needs a newer Weavr app/);
+  assert.match(app.shows(), /does not let this mod start agents/);
   assert.equal(app.of("notify").length, 1);
   await app.press("Start");
   assert.match(app.shows(), /\[ \] Start/);
@@ -389,6 +389,28 @@ test("an app that can: the agent gets the task, and its end is no event", async 
   assert.deepEqual(app.of("start"), [[{ agent: "a1", workspace: "shop", name: "shop #12", task: "Look at https://github.com/deniz/shop/pull/12" }]]);
   for (const state of ["working", "done"]) { app.terminals = [terminal("new1", state)]; await app.hear("terminals", app.terminals); }
   assert.deepEqual(app.of("notify"), []);
+});
+
+test("the app tells its agents a moment later: they can be chosen, and what happened meanwhile is done", async () => {
+  const github = { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) };
+  const app = await open([rule("changes", { then: begins })], github, { agents: [], terminals: [terminal("api", "quiet")] });
+  assert.deepEqual(app.of("start"), []);
+  app.agents = [{ id: "a1", name: "Demo Agent" }];
+  await app.pass(60000);
+  assert.equal(app.of("start").length, 1);
+  await app.press("New rule");
+  await app.press("Empty rule");
+  await app.choose("add", "start");
+  assert.match(app.shows(), /Demo Agent/);
+  assert.doesNotMatch(app.shows(), /Choose an agent/);
+});
+
+test("no agent can be started here: the rules without one still work", async () => {
+  const github = { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) };
+  const app = await open([rule("changes", { then: begins }), rule("changes")], github, { agents: [], terminals: [terminal("api", "quiet")] });
+  await app.pass(60000);
+  assert.deepEqual(app.of("start"), []);
+  assert.equal(app.of("notify").filter(([title]) => !/not finish/i.test(title)).length >= 1, true);
 });
 
 // ---- making rules ----

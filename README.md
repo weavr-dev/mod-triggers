@@ -9,7 +9,7 @@ Rules you make yourself: when something happens to a pull request or an agent, d
 - **Rules in plain words,** each with a switch: *when* something happens, *where*, and *then* one step or several.
 - **From GitHub:** your review is requested, a pull request has enough approvals, changes are wanted, checks failed or passed, one was opened or merged, a new comment on yours.
 - **From your agents:** one has finished, or has waited for you for some minutes.
-- **What a rule can do:** give an agent a line, add or remove a label, run failed checks again, tell you.
+- **What a rule can do:** start an agent with a task, give one that is there a line, add or remove a label, run failed checks again, tell you.
 - **Try:** see what a rule would do for the newest pull request that fits. Nothing is done.
 - **What happened:** the last 50, with each step and why something was not done.
 - **Pause all** at the top.
@@ -24,10 +24,8 @@ It speaks English and Turkish, and takes the colours of the app.
 
 ## What you need
 
-- The Weavr app, version 1.0.15 or later.
+- The Weavr app, version 1.0.17 or later.
 - For rules about pull requests, GitHub's program [`gh`](https://cli.github.com). Log in once with `gh auth login` in a terminal. The mod uses this login and never sees your key.
-
-**Starting an agent** as a step is prepared, but needs a later version of the app and of this mod. Until then the panel does not offer it, and a rule with it stays off and says so.
 
 ## How to use it
 
@@ -36,7 +34,7 @@ It speaks English and Turkish, and takes the colours of the app.
 ![The page of a rule: when, where and then](pictures/rule.png)
 
 1. Press **New rule** and take one of these, or an empty one:
-   - *Review what I am asked to review* gives the agent that works in the workspace named like the repository a line.
+   - *Review what I am asked to review* starts an agent in the workspace named like the repository, with the task to review the pull request.
    - *Checks failed: tell the agent that works there*
    - *2 approvals: add a label*
 2. Change what you like. What is still missing stands above the buttons.
@@ -77,6 +75,17 @@ Weavr keeps these limits also then, and this mod cannot change them:
 - At most 20 lines an hour go unseen, from all your mods together.
 - **What this mod did,** on its settings page, lists its last lines, and **Mods may act without asking** ends it for all mods.
 
+### Starting an agent
+
+Choose the agent, the workspace and the task. The new terminal opens behind the one in front, is named after the pull request, such as `shop #12`, and says in its description that this mod started it. The agent asks you for permissions as always, and the mod does not hear what it answers.
+
+Weavr shows you each task before an agent starts. On the settings page of this mod you can turn on **Starts agents without asking**. The same care is due as with lines: the agent then begins while nobody looks, and reads what others have written.
+
+Weavr keeps these limits also then:
+
+- A task for a workspace that you share with somebody is shown to you first.
+- At most 6 agents an hour start unseen, and at most 3 that mods started are open at once, from all your mods together. A finished one counts until you close its terminal.
+
 ### People from outside
 
 Whoever opens a pull request from a fork or is not a member of the repository counts as from outside, and so does whoever writes such a comment or review, and every bot. Rules that do more than tell you leave them out and count them. **Also from people outside the repository** changes that for one rule. The agent then reads what they wrote, and a label can start checks with their code.
@@ -89,6 +98,7 @@ If you are not a member of an organization yourself, GitHub does not tell you wh
 | --- | --- |
 | `run`: `gh` | To ask GitHub. A program can do everything you can. This mod starts only `gh api graphql` to read and to add or remove a label, `gh run rerun` with `--failed`, and `gh config get user` to notice another login |
 | `send` | To give an agent the line of a rule |
+| `act` | To start an agent with the task of a rule |
 | `terminals` | To see which agent works in which workspace, and what it is doing. Never what is written there |
 | `notify` | To tell you what a rule did, and what went wrong |
 

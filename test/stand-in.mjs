@@ -105,10 +105,11 @@ function words(part) {
 const all = (part) => (part && typeof part === "object" ? [part, ...(part.of ?? []).flatMap(all)] : []);
 
 /** Starts the mod in this folder. `exec(args)` answers for `gh`, `send(terminal, line)` for an
- * agent; `calls` has all that was asked. With `agents` the app can start agents. */
+ * agent; `calls` has all that was asked. With `agents` the app can start agents; as
+ * in the app the list may be empty for a moment and is filled later. */
 export async function start({ now, language = "en", settings = {}, store = {}, terminals = [], workspace = null, exec, send = () => true, agents = null, more = {} }) {
   const hears = { terminals: [], command: [], settings: [] };
-  const app = { calls: [], store: new Map(Object.entries(store)), language, settings, terminals, now, said: [] };
+  const app = { calls: [], store: new Map(Object.entries(store)), language, settings, terminals, agents, now, said: [] };
   let [draw, pressed, timers, number, outside, noticed] = [null, false, [], 0, 0, -Infinity];
   const call = (name, ...about) => { app.calls.push([name, ...about]); return Promise.resolve(true); };
   const byPress = (name) => (...about) => (pressed ? call(name, ...about) : wrong(`${name} without a press`));
@@ -139,7 +140,7 @@ export async function start({ now, language = "en", settings = {}, store = {}, t
       app.calls.push([program, ...args]);
       try { return await exec(args, app); } finally { outside -= 1; }
     },
-    ...(agents && { agents: async () => structuredClone(agents), start: async (how) => { app.calls.push(["start", how]); return { id: `new${app.of("start").length}`, name: how.name }; } }),
+    ...(agents && { agents: () => structuredClone(app.agents), start: async (how) => { app.calls.push(["start", how]); return { id: `new${app.of("start").length}`, name: how.name }; } }),
     ...more,
   });
   globalThis.console = { ...globalThis.console, log: (...what) => app.said.push(what.join(" ")) };
