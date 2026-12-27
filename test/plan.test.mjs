@@ -20,6 +20,21 @@ test("a line goes to the agent in the workspace named like the repository, the o
   assert.deepEqual([first(send, { pr: pr() }).why, first(send, { pr: pr() }).workspace], ["nobody", "shop"]);
 });
 
+test("without a chosen workspace it has to be a repository in which the owner may write", () => {
+  const terminals = [terminal("free", "done")];
+  const start = { kind: "start", agent: "a1", workspace: null, text: "Look at #{number}" };
+  for (const [may, isIt] of [["ADMIN", true], ["MAINTAIN", true], ["WRITE", true], ["TRIAGE", false], ["READ", false], [null, false], ["LATER", false]]) {
+    const what = { pr: pr({ repository: "elif/shop", may }) };
+    for (const step of [send, start]) {
+      assert.equal(first(step, what, { terminals }).why, isIt ? undefined : "notYours", `${step.kind} ${may}`);
+      const chosen = first({ ...step, workspace: "Shop" }, what, { terminals });
+      assert.deepEqual([chosen.why, chosen.workspace], [undefined, "Shop"], "the owner chose the workspace");
+    }
+  }
+  const got = first(send, { pr: pr({ repository: "elif/shop", may: "READ" }) }, { terminals });
+  assert.deepEqual([got.workspace, "text" in got, "terminal" in got], ["elif/shop", false, false]);
+});
+
 test("for an agent it is the workspace where it happened", () => {
   const terminals = [terminal("a", "done"), terminal("b", "done", { workspace: "till" })];
   const [got] = plan(rule("finished", { then: [{ ...send, text: "Go on" }] }), { terminal: terminals[1] }, { ...context, terminals });

@@ -103,6 +103,16 @@ test("two approvals: the label goes on by its id, after everything was asked aga
   assert.equal(changes(app).length, 1);
 });
 
+test("a line for the workspace of a repository in which the owner may not write is not given, and why is said", async () => {
+  const node = pull(12, { repository: "elif/shop", may: "READ", by: "elif", requests: [{ id: "a", createdAt: ago(1), requestedReviewer: { __typename: "User", login: "deniz" } }] });
+  const run = (then) => open([rule("requested", { then: [then] })], { often: answer({ asked: [node] }), before: before(node) }, { terminals: [terminal("t1", "done")] });
+  const app = await run(send());
+  assert.deepEqual(app.of("send"), []);
+  assert.match(app.shows(), /You may not write in elif\/shop\. Choose the workspace in this step\./);
+  fits(app);
+  assert.deepEqual((await run({ ...send(), workspace: "shop" })).of("send"), [["t1", "Look at https://github.com/elif/shop/pull/12"]]);
+});
+
 test("that it runs is kept before it runs, and after a restart nothing runs twice", async () => {
   const of = rule("approvals", { then: label });
   const node = pull(12, { approvals: twice });

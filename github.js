@@ -7,6 +7,7 @@ const MOST = 50;
 const PLACES = 100;
 const HOUR = 3600000;
 const MEMBERS = ["OWNER", "MEMBER", "COLLABORATOR"];
+const WRITERS = ["ADMIN", "MAINTAIN", "WRITE"];
 
 const plain = (isGood, value) => {
   if (!isGood) throw new Error("a value for GitHub is not plain");
@@ -27,7 +28,7 @@ const FACTS = {
   checks: "statusCheckRollup { state }",
 };
 const NEEDS = { requested: ["requested"], approvals: ["approvals"], changes: ["reviews"], failed: ["checks"], passed: ["checks"], opened: [], merged: [], comment: ["comment", "reviews"] };
-const factsFor = (rules) => ["id number title url state createdAt mergedAt updatedAt headRefOid headRefName isCrossRepository authorAssociation author { login } repository { nameWithOwner } labels(first: 100) { nodes { name } }", ...new Set(rules.flatMap((rule) => NEEDS[rule.when.kind]).map((name) => FACTS[name]))].join(" ");
+const factsFor = (rules) => ["id number title url state createdAt mergedAt updatedAt headRefOid headRefName isCrossRepository authorAssociation author { login } repository { nameWithOwner viewerPermission } labels(first: 100) { nodes { name } }", ...new Set(rules.flatMap((rule) => NEEDS[rule.when.kind]).map((name) => FACTS[name]))].join(" ");
 
 /** One question for what these rules need; `null` if that is nothing. `known`: the repositories
  * that a rule for all of them means. */
@@ -91,6 +92,7 @@ function readPull(node, me) {
   const ofState = (state) => reviews.filter((one) => one.state === state).map(({ id, at, isStranger }) => ({ id, at, isStranger }));
   return {
     repository: node.repository.nameWithOwner, number: node.number, title: node.title, address: node.url, own: by(node) === me,
+    write: WRITERS.includes(node.repository.viewerPermission),
     isStranger: node.isCrossRepository !== false || by(node) === null || isOutside(node.authorAssociation),
     state: node.state.toLowerCase(), created: time(node.createdAt), updated: time(node.updatedAt), merged: time(node.mergedAt), oid: node.headRefOid, branch: node.headRefName,
     labels: node.labels.nodes.map((one) => one.name.toLowerCase()), checks: node.statusCheckRollup?.state ?? null,

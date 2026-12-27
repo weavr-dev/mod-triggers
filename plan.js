@@ -16,6 +16,8 @@ function planOne(step, what, { terminals, workspaces, agents, canStart }) {
   const { kind } = step;
   if (kind === "add" || kind === "remove") return { kind, label: step.label };
   if (kind !== "send" && kind !== "start") return { kind };
+  // Without a chosen workspace it is the one named like a repository in which the owner may write.
+  if (step.workspace === null && what.pr && !what.pr.write) return { kind, workspace: what.pr.repository, why: "notYours" };
   const workspace = where(step, what);
   if (kind === "start" && !canStart) return { kind, workspace, why: "noStart" };
   const { text, why } = fill(step.text, what.pr ?? null);

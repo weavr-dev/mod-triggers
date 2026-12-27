@@ -110,6 +110,7 @@ If you are not a member of an organization yourself, GitHub does not tell you wh
 - **Not what is old.** After a restart, only what is younger than an hour counts.
 - **No circles.** Checks that a rule started again and the end of the work that a rule gave an agent are no events for any rule.
 - **Not too often.** After 10 times in an hour a rule turns itself off and says so. Turn it on when you have looked why; it then counts anew.
+- **Your repositories.** The workspace named like the repository is taken only for a repository in which you may write. For any other, choose the workspace in the step; until you do, the rule does nothing and says why.
 - **All or nothing.** If one step cannot be done as it is written, for example because no agent is there, none is. If one fails, those after it are not done.
 - **No new labels.** A label that the repository does not have is not made.
 
