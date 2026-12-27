@@ -98,7 +98,7 @@ const TEXTS = {
 };
 export const EMPTY = { name: "", when: { kind: "requested", count: 2, minutes: 5 }, where: { repositories: null, whose: "mine", with: "", without: "", workspace: null, strangers: false }, then: [] };
 
-/** `workspace: null` in a step: the one named like the repository. */
+/** `workspace: null` in a step: the one named like the repository, if its owner may write there. */
 export function templates(language, { agent = "", canStart = false }) {
   const { names, review, failed } = TEXTS[language] ?? TEXTS.en;
   const make = (name, when, then) => ({ ...EMPTY, name, when: { ...EMPTY.when, ...when }, then });
