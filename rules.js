@@ -66,7 +66,7 @@ function problem(step, rule) {
   if (step.kind !== "send" && step.kind !== "start") return null;
   if (step.kind === "start" && !step.agent) return "noAgent";
   if (!step.text?.trim()) return "noText";
-  if ((step.kind === "send" ? bytes(step.text) : step.text.length) > LONGEST_TEXT) return "longText";
+  if ((step.kind === "send" || step.to ? bytes(step.text) : step.text.length) > LONGEST_TEXT) return "longText";
   return wordsIn(step.text).every((word) => isOfGitHub(rule) && isKnown(word)) ? null : "words";
 }
 
@@ -80,11 +80,14 @@ export function problems(rule) {
   return [...new Set(all.filter(Boolean))];
 }
 
+/** Which agent the owner chose, if one: `{id, name, workspace}`. */
+const isTo = (to) => (to ?? null) === null || ["id", "name", "workspace"].every((part) => typeof to[part] === "string");
+
 /** Whether what was kept is a rule at all. */
 export function isRule(rule) {
   const isObject = (value) => value !== null && typeof value === "object";
   return isObject(rule) && isObject(rule.when) && isObject(rule.where) && Array.isArray(rule.then) && typeof rule.id === "string" && Number.isFinite(rule.since)
-    && [...OF_GITHUB, ...OF_AGENTS].includes(rule.when.kind) && (rule.where.repositories === null || Array.isArray(rule.where.repositories)) && rule.then.every((step) => isObject(step) && STEPS.includes(step.kind));
+    && [...OF_GITHUB, ...OF_AGENTS].includes(rule.when.kind) && (rule.where.repositories === null || Array.isArray(rule.where.repositories)) && rule.then.every((step) => isObject(step) && STEPS.includes(step.kind) && isTo(step.to));
 }
 
 const TEXTS = {

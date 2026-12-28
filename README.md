@@ -77,12 +77,15 @@ Weavr keeps these limits also then, and this mod cannot change them:
 
 ### Starting an agent
 
-The step **Start an agent** asks first what to do **If an agent is open there**, in the workspace of the step:
+The step **Start an agent** asks first **Who does it**:
 
-- **Give it to that one.** An agent that neither works nor waits for you gets the task as a line, whichever agent it is. If there is none, a new one starts. One for which a line is on its way counts as busy, and a task that is too long for a line goes to a new one.
-- **Always start a new one.** Rules from before version 1.2 do this until you change them.
+- **Any free agent, or a new one.** An agent in the workspace of the step that neither works nor waits for you gets the task as a line. If there is none, a new one starts. One for which a line is on its way counts as busy, and a task that is too long for a line goes to a new one.
+- **Always a new agent.** Rules from before version 1.2 do this until you change them.
+- **One of your open agents, by name,** such as `refunds · shop · Claude Code`. It gets the task as a line, in whichever workspace it is. If it is busy, Weavr waits up to ten minutes for it. If it is not open, a new one starts, and no other agent is disturbed. After you opened it anew it is known by its name and workspace.
 
-Which of the two it is, is decided right before, and **What happened** says it. It is never both: if you say no to the line, or it is given up, no new agent starts instead. For a line, all of *Lines for agents* holds; for a new agent, what follows here.
+Which of them it is, is decided right before, and **What happened** says it. It is never both: if you say no to the line, or it is given up, no new agent starts instead. For a line, all of *Lines for agents* holds; for a new agent, what follows here.
+
+The step **Give the agent a line** can name one of your agents as well. If that one is not open, the step is not done and you are told.
 
 Choose the agent for a new one, the workspace and the task. The new terminal opens behind the one in front, is named after the pull request, such as `shop #12`, and says in its description that this mod started it. The agent asks you for permissions as always, and the mod does not hear what it answers.
 

@@ -83,6 +83,14 @@ test("a start may be a line as well if its owner chose so, and one from before t
   assert.deepEqual([{}, { open: false }, { open: true }].map((more) => [isRule(of(more)), problems(of(more)), startsAgent(of(more)), givesLine(of(more))]), [[true, [], true, false], [true, [], true, false], [true, [], true, true]]);
 });
 
+test("a chosen agent has a name and a workspace, and its text has to fit a line", () => {
+  const of = (to, text = "x") => rule("failed", { then: [{ kind: "start", open: true, agent: "a", workspace: null, text, to }] });
+  const api = { id: "t9", name: "api", workspace: "till" };
+  for (const to of [undefined, null, api]) assert.equal(isRule(of(to)), true);
+  for (const to of ["api", {}, { ...api, name: 5 }, { ...api, workspace: null }, []]) assert.equal(isRule(of(to)), false);
+  assert.deepEqual([problems(of(null, "ş".repeat(2000))), problems(of(api, "ş".repeat(2000)))], [[], ["longText"]]);
+});
+
 test("the templates are whole but for what only the person knows, and ask for nothing to be changed", () => {
   for (const language of ["en", "tr"]) {
     const all = templates(language, { agent: "a1", canStart: true }).map((one) => ({ ...rule(one.when.kind), ...one, login: "deniz" }));
