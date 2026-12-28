@@ -9,7 +9,7 @@ Rules you make yourself: when something happens to a pull request or an agent, d
 - **Rules in plain words,** each with a switch: *when* something happens, *where*, and *then* one step or several.
 - **From GitHub:** your review is requested, a pull request has enough approvals, changes are wanted, checks failed or passed, one was opened or merged, a new comment on yours.
 - **From your agents:** one has finished, or has waited for you for some minutes.
-- **What a rule can do:** start an agent with a task, give one that is there a line, add or remove a label, run failed checks again, tell you.
+- **What a rule can do:** give a task to an agent that is free or start a new one, give one that is there a line, add or remove a label, run failed checks again, tell you.
 - **Try:** see what a rule would do for the newest pull request that fits. Nothing is done.
 - **What happened:** the last 50, with each step and why something was not done.
 - **Pause all** at the top.
@@ -34,11 +34,11 @@ It speaks English and Turkish, and takes the colours of the app.
 ![The page of a rule: when, where and then](pictures/rule.png)
 
 1. Press **New rule** and take one of these, or an empty one:
-   - *Review what I am asked to review* starts an agent in the workspace named like the repository, with the task to review the pull request.
+   - *Review what I am asked to review* gives an agent in the workspace named like the repository the task to review the pull request. If none is free there, a new one starts.
    - *Checks failed: tell the agent that works there*
    - *2 approvals: add a label*
 2. Change what you like. What is still missing stands above the buttons.
-3. Press **Try**. The page shows the pull request that would be taken and the exact text.
+3. Press **Try**. The page shows the pull request that would be taken, who would get the text or that a new agent would start, and the exact text.
 4. Press **Save and turn on**.
 
 What is there at that moment is no event: the rule begins with what comes next. The same holds when you change it, turn it off and on, or go on after **Pause all**.
@@ -77,7 +77,14 @@ Weavr keeps these limits also then, and this mod cannot change them:
 
 ### Starting an agent
 
-Choose the agent, the workspace and the task. The new terminal opens behind the one in front, is named after the pull request, such as `shop #12`, and says in its description that this mod started it. The agent asks you for permissions as always, and the mod does not hear what it answers.
+The step **Start an agent** asks first what to do **If an agent is open there**, in the workspace of the step:
+
+- **Give it to that one.** An agent that neither works nor waits for you gets the task as a line, whichever agent it is. If there is none, a new one starts. One for which a line is on its way counts as busy, and a task that is too long for a line goes to a new one.
+- **Always start a new one.** Rules from before version 1.2 do this until you change them.
+
+Which of the two it is, is decided right before, and **What happened** says it. It is never both: if you say no to the line, or it is given up, no new agent starts instead. For a line, all of *Lines for agents* holds; for a new agent, what follows here.
+
+Choose the agent for a new one, the workspace and the task. The new terminal opens behind the one in front, is named after the pull request, such as `shop #12`, and says in its description that this mod started it. The agent asks you for permissions as always, and the mod does not hear what it answers.
 
 Weavr shows you each task before an agent starts. On the settings page of this mod you can turn on **Starts agents without asking**. The same care is due as with lines: the agent then begins while nobody looks, and reads what others have written.
 
@@ -97,7 +104,7 @@ If you are not a member of an organization yourself, GitHub does not tell you wh
 | Permission | Why |
 | --- | --- |
 | `run`: `gh` | To ask GitHub. A program can do everything you can. This mod starts only `gh api graphql` to read and to add or remove a label, `gh run rerun` with `--failed`, and `gh config get user` to notice another login |
-| `send` | To give an agent the line of a rule |
+| `send` | To give an agent that is there the line or the task of a rule |
 | `act` | To start an agent with the task of a rule |
 | `terminals` | To see which agent works in which workspace, and what it is doing. Never what is written there |
 | `notify` | To tell you what a rule did, and what went wrong |
@@ -111,7 +118,7 @@ If you are not a member of an organization yourself, GitHub does not tell you wh
 - **No circles.** Checks that a rule started again and the end of the work that a rule gave an agent are no events for any rule.
 - **Not too often.** After 10 times in an hour a rule turns itself off and says so. Turn it on when you have looked why; it then counts anew.
 - **Your repositories.** The workspace named like the repository is taken only for a repository in which you may write. For any other, choose the workspace in the step; until you do, the rule does nothing and says why.
-- **All or nothing.** If one step cannot be done as it is written, for example because no agent is there, none is. If one fails, those after it are not done.
+- **All or nothing.** If one step cannot be done as it is written, for example because no agent is there for a line, none is. If one fails, those after it are not done.
 - **No new labels.** A label that the repository does not have is not made.
 
 ## Limits
@@ -123,7 +130,7 @@ If you are not a member of an organization yourself, GitHub does not tell you wh
 - Checks fail once for each commit. If you run them again by hand and they fail again, that is no new event.
 - Two computers with the same rules both run them.
 - An agent that pushes after a rule told it of failed checks makes a new commit, and that can fail again. Nothing but the 10 times in an hour ends that. The template therefore asks it to change nothing.
-- Up to 30 rules with 5 steps each, and a text of 3500 signs, fewer with many letters such as ş or é.
+- Up to 30 rules with 5 steps each, and a text of 3500 signs. A line takes fewer with many letters such as ş or é.
 
 ## Install
 

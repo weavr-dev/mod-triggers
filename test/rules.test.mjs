@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fill, isRule, isTooLong, problems, startsAgent, templates } from "../rules.js";
+import { fill, givesLine, isRule, isTooLong, problems, startsAgent, templates } from "../rules.js";
 import { rule } from "./shop.mjs";
 
 const pr = { repository: "deniz/shop", number: 12, address: "https://github.com/deniz/shop/pull/12", branch: "feature/refund", isStranger: false };
@@ -78,11 +78,17 @@ test("only some rules need an app that can start agents", () => {
   assert.equal(startsAgent(rule("failed", { then: [{ kind: "send", workspace: null, text: "x" }] })), false);
 });
 
+test("a start may be a line as well if its owner chose so, and one from before the choice is still a rule", () => {
+  const of = (more) => rule("failed", { then: [{ kind: "start", agent: "a", workspace: null, text: "x", ...more }] });
+  assert.deepEqual([{}, { open: false }, { open: true }].map((more) => [isRule(of(more)), problems(of(more)), startsAgent(of(more)), givesLine(of(more))]), [[true, [], true, false], [true, [], true, false], [true, [], true, true]]);
+});
+
 test("the templates are whole but for what only the person knows, and ask for nothing to be changed", () => {
   for (const language of ["en", "tr"]) {
     const all = templates(language, { agent: "a1", canStart: true }).map((one) => ({ ...rule(one.when.kind), ...one, login: "deniz" }));
     assert.deepEqual(all.map((one) => [one.when.kind, one.then[0].kind, problems(one)]), [["requested", "start", []], ["failed", "send", []], ["approvals", "add", ["noLabel"]]]);
     assert.ok(all.every((one) => isRule(one) && !one.where.strangers));
+    assert.equal(all[0].then[0].open, true);
     // An app that cannot start agents gives it to one that is there.
     assert.equal(templates(language, { canStart: false })[0].then[0].kind, "send");
   }

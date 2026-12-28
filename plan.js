@@ -1,10 +1,11 @@
 // What a rule would do for one event, step by step, without doing it. Trying a rule shows this, and
 // running it does this. No calls to Weavr here.
 import { eventsOf, hasLabels, isLeftOut } from "./events.js";
-import { fill, isTooLong } from "./rules.js";
+import { fill, isEither, isTooLong } from "./rules.js";
 
 // Who is free gets a line first. One that waits for the person is the last to be disturbed.
-const FREE = ["done", "quiet", "background", "working", "waiting"];
+const FREE = ["done", "quiet", "background"];
+const ORDER = [...FREE, "working", "waiting"];
 const isSame = (a, b) => a?.toLowerCase() === b?.toLowerCase();
 
 /** `what`: a pull request in `pr`, or an agent in `terminal`. */
@@ -12,7 +13,7 @@ function where(step, { pr, terminal }) {
   return step.workspace ?? (pr ? pr.repository.split("/")[1] : terminal.workspace);
 }
 
-function planOne(step, what, { terminals, workspaces, agents, canStart }) {
+function planOne(step, what, { terminals, workspaces, agents, canStart, taken }) {
   const { kind } = step;
   if (kind === "add" || kind === "remove") return { kind, label: step.label };
   if (kind !== "send" && kind !== "start") return { kind };
@@ -23,17 +24,27 @@ function planOne(step, what, { terminals, workspaces, agents, canStart }) {
   const { text, why } = fill(step.text, what.pr ?? null);
   if (why) return { kind, workspace, why };
   if (isTooLong(kind, text)) return { kind, workspace, why: "longText" };
-  if (kind === "send") {
-    const [terminal] = terminals.filter((one) => one.agent && isSame(one.workspace, workspace)).sort((a, b) => FREE.indexOf(a.state) - FREE.indexOf(b.state));
-    return terminal ? { kind, workspace, terminal, text } : { kind, workspace, why: "nobody" };
-  }
+  const open = terminals.filter((one) => one.agent && isSame(one.workspace, workspace)).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+  if (kind === "send") return open.length ? { kind, workspace, terminal: open[0], text } : { kind, workspace, why: "nobody" };
+  const free = isEither(step) && !isTooLong("send", text) && open.find((one) => FREE.includes(one.state) && !taken.has(one.id));
+  // From here on it is a line like any other.
+  if (free) return { kind: "send", workspace, terminal: free, text };
   const there = workspaces.find((name) => isSame(name, workspace));
   if (!there) return { kind, workspace, why: "noWorkspace" };
   if (!agents.some((one) => one.id === step.agent)) return { kind, workspace, why: "agentGone" };
   return { kind, workspace: there, agent: step.agent, name: what.pr ? `${what.pr.repository.split("/")[1]} #${what.pr.number}` : workspace, text };
 }
 
-export const plan = (rule, what, context) => rule.then.map((step) => planOne(step, what, context));
+/** `taken` in the context: the terminals for which a line is on its way. They are free no more, and
+ * neither is one that gets the line of an earlier step. */
+export function plan({ then }, what, context) {
+  const taken = new Set(context.taken);
+  return then.map((step) => {
+    const planned = planOne(step, what, { ...context, taken });
+    if (planned.terminal) taken.add(planned.terminal.id);
+    return planned;
+  });
+}
 
 /** Why something at GitHub is not changed after all, asked right before it. `done`: the steps this
  * rule has done already; a label it goes by can have been one of them. `isAgain`: a rule started

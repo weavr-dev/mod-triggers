@@ -423,6 +423,123 @@ test("no agent can be started here: the rules without one still work", async () 
   assert.equal(app.of("notify").filter(([title]) => !/not finish/i.test(title)).length >= 1, true);
 });
 
+const either = [{ ...begins[0], open: true }];
+const demo = { agents: [{ id: "a1", name: "Demo Agent" }] };
+const wished = { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) };
+const steps = (app) => app.store.get("log").map((one) => one.steps);
+test("an agent that is free there gets the task, and how that ends is no event", async () => {
+  const app = await open([rule("changes", { then: either }), rule("finished")], wished, { ...demo, terminals: [terminal("api", "done")] });
+  assert.deepEqual([app.of("send"), app.of("start")], [[["api", "Look at https://github.com/deniz/shop/pull/12"]], []]);
+  assert.match(app.shows(), /Give the agent a line · done/);
+  for (const state of ["working", "done"]) { app.terminals = [terminal("api", state)]; await app.hear("terminals", app.terminals); }
+  assert.deepEqual(app.of("notify"), []);
+});
+
+test("all there are at work or wait for the person: a new one starts, and that is what is said", async () => {
+  const app = await open([rule("changes", { then: either })], wished, { ...demo, terminals: [terminal("api", "working"), terminal("web", "waiting")] });
+  assert.deepEqual([app.of("send").length, app.of("start").length], [0, 1]);
+  assert.match(app.shows(), /Start an agent · done/);
+});
+
+test("a rule from before the choice starts a new one, also when somebody is free", async () => {
+  const app = await open([rule("changes", { then: begins })], wished, { ...demo, terminals: [terminal("api", "done")] });
+  assert.deepEqual([app.of("send").length, app.of("start").length], [0, 1]);
+});
+
+test("a line that was not given stays so: no new agent starts for the same event", async () => {
+  for (const [said, words, notices] of [["the person said no", /Give the agent a line · You said no/, 0], ["the agent was not free", /Give the agent a line · Nobody said yes/, 1], ["there is no such terminal", /Give the agent a line · Weavr did not do it/, 1]]) {
+    const app = await open([rule("changes", { then: either })], wished, { ...demo, terminals: [terminal("api", "done")], send: () => { throw new Error(said); } });
+    await app.pass(60000);
+    assert.deepEqual([app.of("send").length, app.of("start").length, app.of("notify").length], [1, 0, notices], said);
+    assert.match(app.shows(), words);
+  }
+});
+
+test("whether somebody is free is asked right before: one that went to work meanwhile is left alone", async () => {
+  const node = pull(12, { wishes: [wish("w")] });
+  const app = await open([rule("changes", { then: [...label, ...either] })], { ...wished, before: before(node), change: (_, now) => { now.terminals = [terminal("api", "working")]; return ok("{}"); } }, { ...demo, terminals: [terminal("api", "done")] });
+  assert.deepEqual([changes(app).length, app.of("send").length, app.of("start").length], [1, 0, 1]);
+});
+
+test("while a line for an agent is on its way it is not free, and afterwards it is again", async () => {
+  const wishes = [wish("a"), wish("b")];
+  let say = null;
+  const app = await open([rule("changes", { then: either })], { often: () => answer({ mine: [pull(12, { wishes: [...wishes] })] }) }, { ...demo, terminals: [terminal("api", "done")], send: () => new Promise((_, no) => { say = no; }) });
+  assert.deepEqual([app.of("send").length, app.of("start").length], [1, 1]);
+  assert.deepEqual(steps(app).map(([one]) => [one.kind, one.waits ?? one.did]).sort(), [["send", true], ["start", "done"]]);
+  say(new Error("the person said no"));
+  await app.settle();
+  wishes.push(wish("c", -0.1));
+  await app.pass(31000);
+  assert.deepEqual([app.of("send").length, app.of("start").length], [2, 1]);
+});
+
+test("two steps for whoever is free go to two agents", async () => {
+  const app = await open([rule("changes", { then: [...either, ...either] })], wished, { ...demo, terminals: [terminal("api", "done"), terminal("web", "done")] });
+  assert.deepEqual([app.of("send").map(([id]) => id), app.of("start")], [["api", "web"], []]);
+});
+
+test("one that has a line and has not begun with it is not free", async () => {
+  const wishes = [wish("a")];
+  const app = await open([rule("changes", { then: either })], { often: () => answer({ mine: [pull(12, { wishes: [...wishes] })] }) }, { ...demo, terminals: [terminal("api", "done")] });
+  wishes.push(wish("b", -0.1));
+  await app.pass(31000);
+  assert.deepEqual([app.of("send").length, app.of("start").length], [1, 1]);
+});
+
+test("trying names who would get it, or says that a new one would start", async () => {
+  for (const [state, words] of [["done", /Give api this line:\nLook at https/], ["working", /Start Demo Agent in shop with:\nLook at https/]]) {
+    const app = await open([rule("changes", { on: false, then: either })], wished, { ...demo, terminals: [terminal("api", state)] });
+    await app.press("Try");
+    assert.match(app.shows(), words);
+    fits(app);
+    assert.deepEqual([app.of("send"), app.of("start")], [[], []]);
+  }
+});
+
+test("a new step gives it to one that is there, and its owner can choose a new one each time", async () => {
+  for (const language of ["en", "tr"]) {
+    const { WORDS } = await import("../words.js");
+    const { form, make, empty } = WORDS[language];
+    const app = await open([], {}, { ...demo, language, terminals: [terminal("api", "done")] });
+    await app.press(empty);
+    await app.choose("add", "start");
+    const [choice] = app.parts("choice").filter((one) => one.id.startsWith("open "));
+    assert.deepEqual([choice.label, choice.choices.map((one) => one.title), choice.value], [form.open, [form.give, form.always], "give"]);
+    assert.ok(app.shows().includes(form.free) && make);
+    fits(app);
+    await app.choose(choice.id, "always");
+    assert.ok(!app.shows().includes(form.free));
+    fits(app);
+    await app.type(app.parts("field").find((one) => one.label === form.task).id, "Look");
+    await app.press(form.save);
+    assert.equal(app.store.get("rules")[0].then[0].open, false);
+    fits(app);
+  }
+});
+
+test("the form of a rule from before the choice says that it always starts a new one", async () => {
+  const app = await open([rule("changes", { on: false, then: begins })], {}, { ...demo, terminals: [terminal("api", "done")] });
+  await app.press("Change");
+  assert.match(app.shows(), /If an agent is open there\nIf an agent is open there: Always start a new one/);
+});
+
+test("where either can happen, both are said: whether a line is shown first, and whether a start is", async () => {
+  const seen = async (then, may) => {
+    const app = await open([rule("changes", { on: false, then })], {}, { ...demo, terminals: [terminal("api", "done")], more: { may } });
+    await app.press("Change");
+    return [/shows you each line/, /Lines go to agents without/, /shows you each start/, /Agents start without/].map((words) => words.test(app.shows()));
+  };
+  assert.deepEqual(await seen(either, { lines: "asks", start: "asks" }), [true, false, true, false]);
+  assert.deepEqual(await seen(either, { lines: "unseen", start: "asks" }), [false, true, true, false]);
+  assert.deepEqual(await seen(either, { lines: "asks", start: "unseen" }), [true, false, false, true]);
+  assert.deepEqual(await seen(either, { lines: "unseen", start: "unseen" }), [false, true, false, true]);
+  assert.deepEqual(await seen(begins, { lines: "asks", start: "asks" }), [false, false, true, false]);
+  const app = await open([rule("changes", { then: either })], {}, demo);
+  assert.match(app.shows(), /shows you each line/);
+  assert.match(app.shows(), /Give a free agent the task, or start one/);
+});
+
 // ---- making rules ----
 
 test("a rule is made from a template, says what is missing, and begins with what comes next", async () => {

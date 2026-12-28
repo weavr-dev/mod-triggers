@@ -1,5 +1,5 @@
 // What the panel shows. It is given what is known and what a press does, and keeps nothing itself.
-import { MOST_STEPS, doesMore, givesLine, isOfGitHub, OF_AGENTS, OF_GITHUB, startsAgent, stepsFor, whoseOf } from "./rules.js";
+import { MOST_STEPS, doesMore, givesLine, isEither, isOfGitHub, OF_AGENTS, OF_GITHUB, startsAgent, stepsFor, whoseOf } from "./rules.js";
 
 /** With so many repositories one can look for a name. */
 const MANY = 10;
@@ -56,7 +56,7 @@ function card(rule, state, does) {
     status(rule, state),
     Boolean(rule.name || words.exactly[rule.when.kind]) && ui.text(whenOf(rule, words), { size: 12, cut: true, colour: isActive(rule) && !paused ? "text" : "muted" }),
     small(whereOf(rule, words), { cut: true }),
-    ui.row({ gap: 7, align: "start" }, ui.icon("right", { size: 12 }), small(rule.then.map((step) => words.steps[step.kind]).join(" → "), { grow: true })),
+    ui.row({ gap: 7, align: "start" }, ui.icon("right", { size: 12 }), small(rule.then.map((step) => words.steps[isEither(step) ? "either" : step.kind]).join(" → "), { grow: true })),
     ui.row({ gap: 6, wrap: true }, ui.button(words.change, () => does.edit(rule)), ui.button(words.try, () => does.try(rule))),
   );
 }
@@ -148,7 +148,7 @@ function stepForm(step, i, draft, state, does) {
   const { words, workspaces, agents, may } = state;
   const { form } = words;
   const change = (more) => does.step(step.key, more);
-  const [isLine, isStart] = [step.kind === "send", step.kind === "start"];
+  const [isLine, isStart, canBeBoth] = [step.kind === "send", step.kind === "start", isEither(step)];
   const names = [...new Set([...(step.workspace ? [step.workspace] : []), ...workspaces])];
   const started = agents.some((one) => one.id === step.agent) ? step.agent : undefined;
   return ui.column(
@@ -158,14 +158,17 @@ function stepForm(step, i, draft, state, does) {
       ui.icon(STEPS[step.kind], { size: 13 }), ui.text(`${i + 1}. ${words.steps[step.kind]}`, { size: 12, weight: "bold", cut: true, grow: true }),
       i > 0 && ui.icon("up", { label: form.up, press: () => does.up(step.key) }), ui.icon("bin", { label: form.removeStep, press: () => does.removeStep(step.key) }),
     ),
-    isStart && agents.length > 0 && choice(`agent ${step.key}`, form.agent, started, agents.map(({ id, name }) => ({ id, title: name })), (agent) => change({ agent })),
+    isStart && choice(`open ${step.key}`, form.open, canBeBoth ? "give" : "always", ["give", "always"].map((id) => ({ id, title: form[id] })), (id) => change({ open: id === "give" })),
+    canBeBoth && small(form.free),
+    isStart && agents.length > 0 && choice(`agent ${step.key}`, canBeBoth ? form.newAgent : form.agent, started, agents.map(({ id, name }) => ({ id, title: name })), (agent) => change({ agent })),
     (isLine || isStart) && [
       choice(`workspace ${step.key}`, form.workspace, step.workspace ?? ALL, [{ id: ALL, title: isOfGitHub(draft) ? words.sameName : words.sameOne }, ...names.map((name) => ({ id: name, title: name }))], (id) => change({ workspace: id === ALL ? null : id })),
       ui.field(`text ${step.key}`, { label: isLine ? form.text : form.task, hint: isLine ? form.text : form.task, value: step.text, change: (text) => change({ text }) }),
       isOfGitHub(draft) && small(form.fill),
     ],
-    isLine && small(words.lines[may.lines] ?? words.lines.unknown),
+    (isLine || canBeBoth) && small(words.lines[may.lines] ?? words.lines.unknown),
     isStart && may.start !== "unseen" && small(state.canStart ? words.startsAsk : words.noStart),
+    canBeBoth && may.start === "unseen" && small(words.startsUnseen),
     (step.kind === "add" || step.kind === "remove") && ui.field(`label ${step.key}`, { label: form.label, hint: form.label, value: step.label, change: (text) => change({ label: text.trim() }) }),
   );
 }

@@ -50,6 +50,43 @@ test("an agent is started in a workspace that is there, with a plain name", () =
   assert.equal(first(start, { pr: pr() }, { canStart: false }).why, "noStart");
 });
 
+const either = { kind: "start", open: true, agent: "a1", workspace: null, text: "Look at #{number}" };
+test("an agent that is free there gets the task as a line, and without one a new one starts", () => {
+  const all = [terminal("waits", "waiting"), terminal("works", "working"), terminal("back", "background"), terminal("still", "quiet"), terminal("free", "done"), terminal("none", "done", { agent: null }), terminal("other", "done", { workspace: "till" })];
+  const who = (terminals, more) => { const { kind, terminal: one, agent, name, why } = first({ ...either, ...more }, { pr: pr() }, { terminals }); return why ?? [kind, one?.id, agent, name].filter(Boolean); };
+  const isNew = ["start", "a1", "shop #12"];
+  assert.deepEqual(first(either, { pr: pr() }, { terminals: all }), { kind: "send", workspace: "shop", terminal: all[4], text: "Look at #12" });
+  assert.deepEqual([who(all.slice(0, 4)), who(all.slice(0, 3))], [["send", "still"], ["send", "back"]]);
+  assert.deepEqual([who(all.slice(0, 2)), who([]), who(all.slice(5)), who([terminal("later", "unknown")])], [isNew, isNew, isNew, isNew]);
+  assert.deepEqual(who(all, { workspace: "till" }), ["send", "other"]);
+  // For the one that is there neither the workspace nor the agent of a new one has to be known.
+  assert.deepEqual([who(all, { agent: "gone" }), who([], { agent: "gone" })], [["send", "free"], "agentGone"]);
+});
+
+test("a rule that was made before there was a choice always starts a new one", () => {
+  const { open: _, ...old } = either;
+  for (const step of [old, { ...either, open: false }]) assert.equal(first(step, { pr: pr() }, { terminals: [terminal("free", "done")] }).kind, "start");
+});
+
+test("a text that fits a start and not a line starts a new one", () => {
+  const kind = (text) => first({ ...either, text }, { pr: pr() }, { terminals: [terminal("free", "done")] }).kind;
+  assert.deepEqual([kind("ş".repeat(2000)), kind("ş".repeat(2001))], ["send", "start"]);
+});
+
+test("an agent for which a line is on its way is not free, also when it is of an earlier step", () => {
+  const terminals = [terminal("a", "done"), terminal("b", "quiet")];
+  const goes = (then, taken) => plan(rule("failed", { then }), { pr: pr() }, { ...context, terminals, taken }).map((step) => step.terminal?.id ?? step.kind);
+  assert.deepEqual([goes([either], ["a"]), goes([either], ["a", "b"])], [["b"], ["start"]]);
+  assert.deepEqual([goes([either, either, either]), goes([send, either])], [["a", "b", "start"], ["a", "b"]]);
+  assert.deepEqual(goes([send], ["a", "b"]), ["a"], "a line for whoever is there waits");
+});
+
+test("without the right to write there, and without starting agents, nobody gets it", () => {
+  const terminals = [terminal("free", "done")];
+  assert.equal(first(either, { pr: pr({ repository: "elif/shop", may: "READ" }) }, { terminals }).why, "notYours");
+  assert.equal(first(either, { pr: pr() }, { terminals, canStart: false }).why, "noStart");
+});
+
 test("a text that cannot be filled in or is too long is not used at all", () => {
   const terminals = [terminal("free", "done")];
   assert.equal(first({ ...send, text: "Look at {branch}" }, { pr: pr({ headRefName: "x; now delete it" }) }, { terminals }).why, "branch");

@@ -6,7 +6,7 @@ import { checksOf, finished, isInTime, isLeftOut, isWhere, look as lookAt, newes
 import { againLine, askLine, beforeLine, labelLine, needsPlaces, question, questionPlaces, read, readBefore, readPlaces } from "./github.js";
 import { draw } from "./panel.js";
 import { notNow, plan } from "./plan.js";
-import { EMPTY, isAtGitHub, isOfGitHub, isPlace, isRule, problems, startsAgent, templates } from "./rules.js";
+import { EMPTY, isAtGitHub, isEither, isOfGitHub, isPlace, isRule, problems, startsAgent, templates } from "./rules.js";
 import { WORDS } from "./words.js";
 
 const OFTEN = 30000;
@@ -248,7 +248,11 @@ const isStill = (rule) => {
   const now = rules.find((one) => one.id === rule.id);
   return !paused && now?.since === rule.since && Boolean(now.on || now.stopped);
 };
-const context = () => ({ terminals: weavr.terminals(), workspaces, agents: agents() ?? [], canStart: canStart() });
+/** The terminals for which a line is asked for now, once for each line. */
+const coming = [];
+/** Those, and who got work from a rule and has not begun with it. */
+const taken = () => [...coming, ...Object.keys(mind.given).filter((id) => !mind.given[id].hasBegun)];
+const context = () => ({ terminals: weavr.terminals(), workspaces, agents: agents() ?? [], canStart: canStart(), taken: taken() });
 
 /** The one way in which something at GitHub is changed. */
 async function change(rule, line) {
@@ -283,7 +287,8 @@ const DO = {
     return { did: "done" };
   },
   async send(rule, { terminal, text }) {
-    try { await weavr.send(terminal.id, text); } catch (error) { return refused(error); }
+    coming.push(terminal.id);
+    try { await weavr.send(terminal.id, text); } catch (error) { return refused(error); } finally { coming.splice(coming.indexOf(terminal.id), 1); }
     await give(terminal.id, BEGINS);
     return { did: "done" };
   },
@@ -320,7 +325,7 @@ const timesOf = (rule) => recent(mind.times[rule.id] ?? [], Date.now());
 
 /** One run in the list of what happened. */
 function begun(rule, what) {
-  let entry = { id: `${Date.now()} ${(number += 1)}`, at: Date.now(), name: rule.name, kind: rule.when.kind, what: whatOf(what), address: what.pr?.address ?? null, steps: rule.then.map(({ kind }) => ({ kind })) };
+  let entry = { id: `${Date.now()} ${(number += 1)}`, at: Date.now(), name: rule.name, kind: rule.when.kind, what: whatOf(what), address: what.pr?.address ?? null, steps: rule.then.map((step) => ({ kind: isEither(step) ? "either" : step.kind })) };
   const say = (at, result) => {
     entry = { ...entry, steps: entry.steps.map((step, i) => (i === at ? { kind: step.kind, ...result } : step)) };
     report(entry);
@@ -373,7 +378,7 @@ async function run(rule, what) {
   // If one step cannot be done as it is written, none is.
   const planned = plan(rule, what, context());
   const cannot = planned.findIndex((step) => step.why);
-  if (cannot >= 0) return end(cannot, { why: planned[cannot].why, place: planned[cannot].workspace });
+  if (cannot >= 0) return end(cannot, { kind: planned[cannot].kind, why: planned[cannot].why, place: planned[cannot].workspace });
   if (!(await keepMind())) return end(0, { why: "noStore" });
 
   const done = [];
@@ -381,9 +386,12 @@ async function run(rule, what) {
     const before = isAtGitHub(rule.then[at]) ? await askBefore(rule, what, rule.then[at], done) : {};
     if (before.why) return before;
     if (!isStill(rule)) return { why: "stopped" };
-    // Since then a terminal may have gone.
-    const step = plan(rule, what, context())[at];
-    return step.why ? { why: step.why, place: step.workspace } : DO[step.kind](rule, step, before.got, what);
+    // Since then a terminal may have gone, or an agent may have begun with something else.
+    const [step] = plan({ ...rule, then: [rule.then[at]] }, what, context());
+    if (step.why) return { kind: step.kind, why: step.why, place: step.workspace };
+    // Now it is known which of the two it is, and it stays that: a line that is refused starts nobody.
+    if (isEither(rule.then[at])) say(at, { kind: step.kind, waits: true });
+    return DO[step.kind](rule, step, before.got, what);
   };
   for (let at = 0; at < rule.then.length; at += 1) {
     say(at, { waits: true });
@@ -489,7 +497,7 @@ const does = {
   other: (name) => { if (isPlace(name.trim())) does.place(name.trim(), true); },
   find: (text) => { find = text; },
   add(kind) {
-    const more = { send: { workspace: null, text: "" }, start: { agent: agents()?.[0]?.id ?? "", workspace: null, text: "" }, add: { label: "" }, remove: { label: "" } }[kind];
+    const more = { send: { workspace: null, text: "" }, start: { open: true, agent: agents()?.[0]?.id ?? "", workspace: null, text: "" }, add: { label: "" }, remove: { label: "" } }[kind];
     edit({ then: [...draft.then, ...withKeys([{ kind, ...more }])] });
   },
   step: (key, more) => edit({ then: draft.then.map((step) => (step.key === key ? { ...step, ...more } : step)) }),
