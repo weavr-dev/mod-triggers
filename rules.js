@@ -13,7 +13,10 @@ export const isAtGitHub = (step) => AT_GITHUB.includes(step.kind);
 /** Anything but a word to the person. */
 export const doesMore = (rule) => rule.then.some((step) => step.kind !== "tell");
 export const startsAgent = (rule) => rule.then.some((step) => step.kind === "start");
-export const givesLine = (rule) => rule.then.some((step) => step.kind === "send");
+/** Whether a new agent starts only if none is free there. A step from before this choice has no
+ * `open` and always starts one. */
+export const isEither = (step) => step.kind === "start" && step.open === true;
+export const givesLine = (rule) => rule.then.some((step) => step.kind === "send" || isEither(step));
 export const stepsFor = (rule) => (isOfGitHub(rule) ? STEPS : STEPS.filter((kind) => !AT_GITHUB.includes(kind)));
 /** Nobody asks for one's review of one's own, and a comment is only an event on one's own. */
 export const whoseOf = ({ when: { kind }, where }) => (kind === "requested" ? "others" : kind === "comment" ? "mine" : where.whose);
@@ -103,7 +106,7 @@ export function templates(language, { agent = "", canStart = false }) {
   const { names, review, failed } = TEXTS[language] ?? TEXTS.en;
   const make = (name, when, then) => ({ ...EMPTY, name, when: { ...EMPTY.when, ...when }, then });
   return [
-    make(names[0], { kind: "requested" }, [canStart ? { kind: "start", agent, workspace: null, text: review } : { kind: "send", workspace: null, text: review }]),
+    make(names[0], { kind: "requested" }, [canStart ? { kind: "start", open: true, agent, workspace: null, text: review } : { kind: "send", workspace: null, text: review }]),
     make(names[1], { kind: "failed" }, [{ kind: "send", workspace: null, text: failed }]),
     make(names[2], { kind: "approvals" }, [{ kind: "add", label: "" }]),
   ];
