@@ -1,4 +1,5 @@
 // What the panel shows. It is given what is known and what a press does, and keeps nothing itself.
+import { chosen } from "./plan.js";
 import { MOST_STEPS, doesMore, givesLine, isEither, isOfGitHub, OF_AGENTS, OF_GITHUB, startsAgent, stepsFor, whoseOf } from "./rules.js";
 
 /** With so many repositories one can look for a name. */
@@ -11,6 +12,8 @@ const MINUTES = [2, 5, 10, 15, 30, 60];
 const KINDS = {
   requested: "people", approvals: "check", changes: "comment", failed: "cross", passed: "check", opened: "pull-request", merged: "merged", comment: "comment", finished: "check", waited: "clock",
 };
+/** A choice takes 200. */
+const MOST_AGENTS = 150;
 const STEPS = { send: "terminal", start: "play", add: "tag", remove: "tag", again: "bolt", tell: "bell" };
 
 const small = (text, how = {}) => ui.text(text, { size: 11, colour: "muted", ...how });
@@ -56,7 +59,7 @@ function card(rule, state, does) {
     status(rule, state),
     Boolean(rule.name || words.exactly[rule.when.kind]) && ui.text(whenOf(rule, words), { size: 12, cut: true, colour: isActive(rule) && !paused ? "text" : "muted" }),
     small(whereOf(rule, words), { cut: true }),
-    ui.row({ gap: 7, align: "start" }, ui.icon("right", { size: 12 }), small(rule.then.map((step) => words.steps[isEither(step) ? "either" : step.kind]).join(" → "), { grow: true })),
+    ui.row({ gap: 7, align: "start" }, ui.icon("right", { size: 12 }), small(rule.then.map((step) => (step.to ? words.whoFor(step.to.name) : words.steps[isEither(step) ? "either" : step.kind])).join(" → "), { grow: true })),
     ui.row({ gap: 6, wrap: true }, ui.button(words.change, () => does.edit(rule)), ui.button(words.try, () => does.try(rule))),
   );
 }
@@ -144,6 +147,26 @@ function where(draft, state, does) {
   ];
 }
 
+/** Who does a step: one question for all there is to choose. */
+function who(step, { words: { form }, terminals }, change) {
+  const { to } = step;
+  const isStart = step.kind === "start";
+  const nameOf = (one) => `${one.name} · ${one.workspace} · ${one.agent ?? form.notOpen}`;
+  const open = terminals.filter((one) => one.agent);
+  // Known by its name after it was opened anew, as when the rule runs.
+  const now = to && chosen(to, terminals);
+  const all = [...(to && !now ? [{ ...to, agent: null }] : []), ...open].slice(0, MOST_AGENTS);
+  const value = to ? `to ${(now ?? to).id}` : isStart && !isEither(step) ? "always" : "any";
+  const choices = [{ id: "any", title: isStart ? form.any : form.anyLine }, isStart && { id: "always", title: form.always }, ...all.map((one) => ({ id: `to ${one.id}`, title: nameOf(one) }))].filter(Boolean);
+  return [
+    choice(`who ${step.key}`, form.who, value, choices, (id) => {
+      const one = all.find((agent) => `to ${agent.id}` === id);
+      change({ ...(isStart && { open: id !== "always" }), to: one ? { id: one.id, name: one.name, workspace: one.workspace } : null });
+    }),
+    to ? [small(form.ifBusy(to.name)), small(isStart ? form.elseNew : form.elseNone)] : isEither(step) && small(form.free),
+  ];
+}
+
 function stepForm(step, i, draft, state, does) {
   const { words, workspaces, agents, may } = state;
   const { form } = words;
@@ -158,11 +181,10 @@ function stepForm(step, i, draft, state, does) {
       ui.icon(STEPS[step.kind], { size: 13 }), ui.text(`${i + 1}. ${words.steps[step.kind]}`, { size: 12, weight: "bold", cut: true, grow: true }),
       i > 0 && ui.icon("up", { label: form.up, press: () => does.up(step.key) }), ui.icon("bin", { label: form.removeStep, press: () => does.removeStep(step.key) }),
     ),
-    isStart && choice(`open ${step.key}`, form.open, canBeBoth ? "give" : "always", ["give", "always"].map((id) => ({ id, title: form[id] })), (id) => change({ open: id === "give" })),
-    canBeBoth && small(form.free),
+    (isLine || isStart) && who(step, state, change),
     isStart && agents.length > 0 && choice(`agent ${step.key}`, canBeBoth ? form.newAgent : form.agent, started, agents.map(({ id, name }) => ({ id, title: name })), (agent) => change({ agent })),
     (isLine || isStart) && [
-      choice(`workspace ${step.key}`, form.workspace, step.workspace ?? ALL, [{ id: ALL, title: isOfGitHub(draft) ? words.sameName : words.sameOne }, ...names.map((name) => ({ id: name, title: name }))], (id) => change({ workspace: id === ALL ? null : id })),
+      !(isLine && step.to) && choice(`workspace ${step.key}`, form.workspace, step.workspace ?? ALL, [{ id: ALL, title: isOfGitHub(draft) ? words.sameName : words.sameOne }, ...names.map((name) => ({ id: name, title: name }))], (id) => change({ workspace: id === ALL ? null : id })),
       ui.field(`text ${step.key}`, { label: isLine ? form.text : form.task, hint: isLine ? form.text : form.task, value: step.text, change: (text) => change({ text }) }),
       isOfGitHub(draft) && small(form.fill),
     ],

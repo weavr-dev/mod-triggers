@@ -13,10 +13,22 @@ function where(step, { pr, terminal }) {
   return step.workspace ?? (pr ? pr.repository.split("/")[1] : terminal.workspace);
 }
 
+/** The terminal of the agent that the owner chose. One that was opened anew has another id. */
+export function chosen({ id, name, workspace }, terminals) {
+  const open = terminals.filter((one) => one.agent).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
+  return open.find((one) => one.id === id) ?? open.find((one) => one.name === name && isSame(one.workspace, workspace));
+}
+
 function planOne(step, what, { terminals, workspaces, agents, canStart, taken }) {
   const { kind } = step;
   if (kind === "add" || kind === "remove") return { kind, label: step.label };
   if (kind !== "send" && kind !== "start") return { kind };
+  const to = step.to && chosen(step.to, terminals);
+  if (to) {
+    const { text, why = isTooLong("send", text) && "longText" } = fill(step.text, what.pr ?? null);
+    return why ? { kind: "send", workspace: to.workspace, why } : { kind: "send", workspace: to.workspace, terminal: to, text };
+  }
+  if (step.to && kind === "send") return { kind, workspace: step.to.name, why: "notOpen" };
   // Without a chosen workspace it is the one named like a repository in which the owner may write.
   if (step.workspace === null && what.pr && !what.pr.write) return { kind, workspace: what.pr.repository, why: "notYours" };
   const workspace = where(step, what);
@@ -26,7 +38,8 @@ function planOne(step, what, { terminals, workspaces, agents, canStart, taken })
   if (isTooLong(kind, text)) return { kind, workspace, why: "longText" };
   const open = terminals.filter((one) => one.agent && isSame(one.workspace, workspace)).sort((a, b) => ORDER.indexOf(a.state) - ORDER.indexOf(b.state));
   if (kind === "send") return open.length ? { kind, workspace, terminal: open[0], text } : { kind, workspace, why: "nobody" };
-  const free = isEither(step) && !isTooLong("send", text) && open.find((one) => FREE.includes(one.state) && !taken.has(one.id));
+  // Without the one that was chosen it is a new one, and nobody else is disturbed.
+  const free = isEither(step) && !step.to && !isTooLong("send", text) && open.find((one) => FREE.includes(one.state) && !taken.has(one.id));
   // From here on it is a line like any other.
   if (free) return { kind: "send", workspace, terminal: free, text };
   const there = workspaces.find((name) => isSame(name, workspace));

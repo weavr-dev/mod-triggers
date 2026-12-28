@@ -497,31 +497,72 @@ test("trying names who would get it, or says that a new one would start", async 
   }
 });
 
-test("a new step gives it to one that is there, and its owner can choose a new one each time", async () => {
+test("who does it is one question: any free one, always a new one, or one of the open agents by name", async () => {
+  const { WORDS } = await import("../words.js");
+  const terminals = [terminal("api", "done"), terminal("web", "working", { workspace: "till", agent: null }), terminal("till", "working", { workspace: "books" })];
   for (const language of ["en", "tr"]) {
-    const { WORDS } = await import("../words.js");
-    const { form, make, empty } = WORDS[language];
-    const app = await open([], {}, { ...demo, language, terminals: [terminal("api", "done")] });
+    const { form, empty, whoFor } = WORDS[language];
+    const app = await open([], {}, { ...demo, language, terminals });
     await app.press(empty);
     await app.choose("add", "start");
-    const [choice] = app.parts("choice").filter((one) => one.id.startsWith("open "));
-    assert.deepEqual([choice.label, choice.choices.map((one) => one.title), choice.value], [form.open, [form.give, form.always], "give"]);
-    assert.ok(app.shows().includes(form.free) && make);
+    const who = () => app.parts("choice").find((one) => one.id.startsWith("who "));
+    assert.deepEqual([who().label, who().value], [form.who, "any"]);
+    assert.deepEqual(who().choices.map((one) => one.title), [form.any, form.always, "api · shop · Demo Agent", "till · books · Demo Agent"]);
+    assert.ok(app.shows().includes(form.free));
     fits(app);
-    await app.choose(choice.id, "always");
+
+    await app.choose(who().id, "always");
     assert.ok(!app.shows().includes(form.free));
+    fits(app);
+
+    await app.choose(who().id, "to till");
+    assert.ok(app.shows().includes(form.ifBusy("till")) && app.shows().includes(form.elseNew));
     fits(app);
     await app.type(app.parts("field").find((one) => one.label === form.task).id, "Look");
     await app.press(form.save);
-    assert.equal(app.store.get("rules")[0].then[0].open, false);
+    const [step] = app.store.get("rules")[0].then;
+    assert.deepEqual([step.open, step.to], [true, { id: "till", name: "till", workspace: "books" }]);
+    assert.ok(app.shows().includes(whoFor("till")));
     fits(app);
   }
+});
+
+test("a line can be for one agent as well, and then no workspace is asked for", async () => {
+  const app = await open([rule("changes", { on: false, then: [send()] })], {}, { ...demo, terminals: [terminal("api", "done")] });
+  await app.press("Change");
+  const ids = (word) => app.parts("choice").filter((one) => one.id.startsWith(word));
+  assert.deepEqual([ids("who ")[0].value, ids("who ")[0].choices.map((one) => one.title), ids("workspace ").length], ["any", ["Whoever is there, a free one first", "api · shop · Demo Agent"], 1]);
+  await app.choose(ids("who ")[0].id, "to api");
+  assert.equal(ids("workspace ").length, 0);
+  assert.match(app.shows(), /If it is not open, this step is not done and you are told/);
+  fits(app);
+  await app.choose(ids("who ")[0].id, "any");
+  assert.equal(ids("workspace ").length, 1);
+});
+
+test("a chosen agent that is not open now stays chosen, and is called that", async () => {
+  const gone = { id: "old", name: "api", workspace: "shop" };
+  const app = await open([rule("changes", { on: false, then: [{ ...either[0], to: gone }] })], {}, { ...demo, terminals: [] });
+  await app.press("Change");
+  const [who] = app.parts("choice").filter((one) => one.id.startsWith("who "));
+  assert.deepEqual([who.value, who.choices.find((one) => one.id === who.value).title], ["to old", "api · shop · not open now"]);
+  fits(app);
+});
+
+test("the chosen agent gets the line also while it works, and nobody else does when it is gone", async () => {
+  const to = { id: "web", name: "web", workspace: "shop" };
+  const busy = await open([rule("changes", { then: [{ ...either[0], to }] })], wished, { ...demo, terminals: [terminal("api", "done"), terminal("web", "working")] });
+  assert.deepEqual([busy.of("send").map(([id]) => id), busy.of("start")], [["web"], []]);
+  const gone = await open([rule("changes", { then: [{ ...send(), to }] })], wished, { ...demo, terminals: [terminal("api", "done")] });
+  await gone.pass(60000);
+  assert.deepEqual([gone.of("send"), gone.of("start"), gone.of("notify").length], [[], [], 1]);
+  assert.match(gone.shows(), /web is not open/);
 });
 
 test("the form of a rule from before the choice says that it always starts a new one", async () => {
   const app = await open([rule("changes", { on: false, then: begins })], {}, { ...demo, terminals: [terminal("api", "done")] });
   await app.press("Change");
-  assert.match(app.shows(), /If an agent is open there\nIf an agent is open there: Always start a new one/);
+  assert.match(app.shows(), /Who does it\nWho does it: Always a new agent/);
 });
 
 test("where either can happen, both are said: whether a line is shown first, and whether a start is", async () => {

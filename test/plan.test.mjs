@@ -63,6 +63,44 @@ test("an agent that is free there gets the task as a line, and without one a new
   assert.deepEqual([who(all, { agent: "gone" }), who([], { agent: "gone" })], [["send", "free"], "agentGone"]);
 });
 
+const api = { id: "t9", name: "api", workspace: "till" };
+test("the agent that its owner chose gets it, wherever it is and whatever it does", () => {
+  const terminals = [terminal("free", "done"), terminal("t9", "working", { name: "api", workspace: "till" })];
+  // The repository is somebody else's: the owner named the agent, so nothing goes by the name of it.
+  const foreign = { pr: pr({ repository: "elif/shop", may: "READ" }) };
+  for (const step of [{ ...send, to: api }, { ...either, to: api }]) {
+    for (const what of [{ pr: pr() }, foreign]) {
+      const got = first(step, what, { terminals, taken: ["t9"] });
+      assert.deepEqual([got.kind, got.terminal?.id, got.workspace, got.why], ["send", "t9", "till", undefined]);
+    }
+  }
+});
+
+test("a chosen agent is known again by its name after it was opened anew, but only in its workspace", () => {
+  const who = (terminals) => first({ ...send, to: api }, { pr: pr() }, { terminals }).terminal?.id;
+  const named = (id, state, more) => terminal(id, state, { name: "api", workspace: "till", ...more });
+  assert.equal(who([named("t1", "done"), named("t9", "working", { name: "renamed" })]), "t9", "the terminal itself comes first");
+  assert.equal(who([named("t1", "working"), named("t2", "done")]), "t2", "of two with the name the free one");
+  assert.equal(who([named("t1", "done", { workspace: "Shop" })]), undefined);
+  assert.equal(who([named("t9", "done", { agent: null })]), undefined, "its agent has ended");
+});
+
+test("without the chosen agent a line is not given to another one, and a task goes to a new one", () => {
+  const terminals = [terminal("free", "done")];
+  const line = first({ ...send, to: api }, { pr: pr() }, { terminals });
+  assert.deepEqual([line.why, line.workspace, "terminal" in line], ["notOpen", "api", false]);
+  const start = (what, more) => first({ ...either, to: api }, what, { terminals, ...more });
+  assert.deepEqual([start({ pr: pr() }).kind, start({ pr: pr() }).agent, start({ pr: pr() }).workspace], ["start", "a1", "Shop"]);
+  // The new one goes by the rules for new ones.
+  assert.equal(start({ pr: pr({ repository: "elif/shop", may: "READ" }) }).why, "notYours");
+  assert.equal(start({ pr: pr() }, { canStart: false }).why, "noStart");
+});
+
+test("a task that is too long for a line is not given to another agent than the chosen one", () => {
+  const terminals = [terminal("t9", "done", { name: "api", workspace: "till" })];
+  assert.equal(first({ ...either, to: api, text: "ş".repeat(2001) }, { pr: pr() }, { terminals }).why, "longText");
+});
+
 test("a rule that was made before there was a choice always starts a new one", () => {
   const { open: _, ...old } = either;
   for (const step of [old, { ...either, open: false }]) assert.equal(first(step, { pr: pr() }, { terminals: [terminal("free", "done")] }).kind, "start");

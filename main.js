@@ -529,7 +529,7 @@ const does = {
 
 weavr.view(() =>
   draw({
-    page, rules, paused, log, login, places, trouble, looked, agents: agents() ?? [], workspaces, find, isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
+    page, rules, paused, log, login, places, trouble, looked, agents: agents() ?? [], terminals: weavr.terminals(), workspaces, find, isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
     draft: draft && { ...draft, problems: problems(whole()) }, canStart: canStart(), isActive, nameOf, may: may(), reason,
     templates: templates(weavr.language, { agent: agents()?.[0]?.id, canStart: canStart() }), words: words(), now: Date.now(),
   }, does));
