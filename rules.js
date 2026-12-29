@@ -57,6 +57,11 @@ export const isTooLong = (kind, text) => (kind === "send" ? bytes(text) : text.l
 
 // ---- rules ----
 
+/** The labels of a condition: before version 1.5 it was one, `""` for none. */
+export const labelsIn = (value) => (Array.isArray(value) ? value : [value]).filter((label) => typeof label === "string" && label.trim()).map((label) => label.trim());
+/** One stays as it was kept before, so that an older version still reads the rule. */
+export const asKept = (labels) => (labels.length > 1 ? labels : (labels[0] ?? ""));
+
 // GitHub's labels are no longer than this, and nothing in one ends a line.
 export const isLabel = (label) => typeof label === "string" && label.trim() === label && label.length > 0 && label.length <= 50 && !/[\u0000-\u001f\u007f]/.test(label);
 

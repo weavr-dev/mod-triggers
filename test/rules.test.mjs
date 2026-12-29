@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { asKept, labelsIn } from "../rules.js";
 import { fill, givesLine, isRule, isTooLong, problems, startsAgent } from "../rules.js";
 import { templates } from "../texts.js";
 import { rule } from "./shop.mjs";
@@ -101,4 +102,10 @@ test("the templates are whole but for what only the person knows, and ask for no
     // An app that cannot start agents gives it to one that is there.
     assert.equal(templates(language, { canStart: false })[0].then[0].kind, "send");
   }
+});
+
+test("one label is kept as before, so that an older version still reads the rule, and several as a list", () => {
+  assert.deepEqual([[], ["ready"], ["ready", "bug"]].map(asKept), ["", "ready", ["ready", "bug"]]);
+  for (const names of [[], ["ready"], ["ready", "bug"]]) assert.deepEqual(labelsIn(asKept(names)), names);
+  assert.deepEqual([undefined, " ready ", [" a", 5, ""]].map(labelsIn), [[], ["ready"], ["a"]]);
 });

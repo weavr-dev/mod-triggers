@@ -1,7 +1,7 @@
 // What the panel shows. It is given what is known and what a press does, and keeps nothing itself.
 import { isSameLogin } from "./account.js";
 import { chosen } from "./plan.js";
-import { MOST_STEPS, doesMore, givesLine, isEither, isOfGitHub, OF_AGENTS, OF_GITHUB, startsAgent, stepsFor, whoseOf } from "./rules.js";
+import { MOST_STEPS, doesMore, givesLine, isEither, isOfGitHub, OF_AGENTS, OF_GITHUB, startsAgent, stepsFor, whoseOf, asKept, labelsIn } from "./rules.js";
 
 /** Nothing is called so. */
 const ALL = "*";
@@ -38,7 +38,12 @@ function whereOf(rule, words) {
   const place = repositories === null ? words.all : repositories.length === 1 ? repositories[0] : words.places(repositories.length);
   return [["requested", "comment"].includes(rule.when.kind) ? null : words.whose[whoseOf(rule)], place].filter(Boolean).join(" · ");
 }
-const labelsOf = (rule, words) => (isOfGitHub(rule) ? [rule.where.with && words.onlyWith(rule.where.with), rule.where.without && words.notWith(rule.where.without)].filter(Boolean) : []);
+const oneOf = (labels, words) => labels.map((label) => `“${label}”`).join(` ${words.or} `);
+function labelsOf(rule, words) {
+  if (!isOfGitHub(rule)) return [];
+  const [some, none] = [labelsIn(rule.where.with), labelsIn(rule.where.without)];
+  return [some.length > 0 && words.onlyWith(oneOf(some, words)), none.length > 0 && words.notWith(oneOf(none, words))].filter(Boolean);
+}
 
 /** Whether it has to be said for whom each rule works. */
 const hasSeveral = ({ accounts, rules }) => new Set([...(accounts?.logins ?? []), ...rules.map((rule) => rule.login).filter(Boolean)].map((login) => login.toLowerCase())).size > 1;
@@ -147,16 +152,23 @@ function repositories(draft, { words: { all, form }, places, canAsk, troubles },
   ];
 }
 
-const NONE = "none";
-/** One of the labels that GitHub has. The one that is chosen is always among them. `none`: the
- * words for no label, where that can be chosen. */
-function labelChoice(id, { label, value, none }, { labels, words: { form } }, change) {
-  const idOf = (name) => `label ${name.toLowerCase()}`;
+const idOf = (label) => `label ${label.toLowerCase()}`;
+/** The labels that GitHub has. What is chosen is always among them. */
+function labelRows(chosen, { labels, words: { form } }) {
   const rows = labels.list.map(({ name, colour }) => ({ id: idOf(name), title: name, ...(colour && { colour }) }));
-  const isMissing = value && !rows.some((row) => row.id === idOf(value));
-  const all = [none && { id: NONE, title: none }, isMissing && { id: idOf(value), title: value, ...(labels.isAsked && { about: form.noSuchLabel }) }, ...rows].filter(Boolean);
-  if (!all.length) return null;
-  return choice(id, label, value ? idOf(value) : none ? NONE : undefined, all, (chosen) => change(chosen === NONE ? "" : all.find((row) => row.id === chosen).title));
+  const missing = chosen.filter((label) => !rows.some((row) => row.id === idOf(label)));
+  return [...missing.map((label) => ({ id: idOf(label), title: label, ...(labels.isAsked && { about: form.noSuchLabel }) })), ...rows];
+}
+/** The one that a step adds or removes. */
+function labelChoice(id, { label, value }, state, change) {
+  const rows = labelRows(value ? [value] : [], state);
+  return rows.length ? choice(id, label, value ? idOf(value) : undefined, rows, (chosen) => change(rows.find((row) => row.id === chosen).title)) : null;
+}
+/** Those of a condition; `none`: the words where there is none. */
+function labelTicks(id, { label, value, none }, state, change) {
+  const chosen = labelsIn(value);
+  const rows = labelRows(chosen, state);
+  return rows.length > 0 && ui.column({ gap: 3 }, small(label), ui.choice(id, { label: none, many: true, value: chosen.map(idOf), choices: rows, change: (ids) => change(asKept(rows.filter((row) => ids.includes(row.id)).map((row) => row.title))) }));
 }
 /** What is to be known about the labels beside the choice. */
 const aboutLabels = ({ labels, canAsk, troubles, words: { form } }) => [
@@ -170,8 +182,8 @@ function more(draft, state, does) {
   return [
     ui.row({ gap: 6, radius: 4, press: does.more }, ui.icon(isMore ? "down" : "right", { size: 12 }), ui.text(form.more, { size: 12, grow: true })),
     isMore && [
-      labelChoice("with", { label: form.with, value: has, none: form.withNone }, state, (label) => does.where({ with: label })), small(form.withWhat),
-      labelChoice("without", { label: form.without, value: without, none: form.withoutNone }, state, (label) => does.where({ without: label })), small(form.withoutWhat),
+      labelTicks("with", { label: form.with, value: has, none: form.withNone }, state, (label) => does.where({ with: label })), small(form.withWhat),
+      labelTicks("without", { label: form.without, value: without, none: form.withoutNone }, state, (label) => does.where({ without: label })), small(form.withoutWhat),
       aboutLabels(state),
     ],
   ];
@@ -249,7 +261,7 @@ function stepForm(step, i, draft, state, does) {
     (isLine || isStart) && [
       !(isLine && step.to) && choice(`workspace ${step.key}`, form.workspace, step.workspace ?? ALL, [{ id: ALL, title: isOfGitHub(draft) ? words.sameName : words.sameOne }, ...names.map((name) => ({ id: name, title: name }))], (id) => change({ workspace: id === ALL ? null : id })),
       isStart && agents.length > 0 && choice(`agent ${step.key}`, canBeBoth ? form.newAgent : form.agent, started, agents.map(({ id, name }) => ({ id, title: name })), (agent) => change({ agent })),
-      ui.column({ gap: 3 }, small(form.text), ui.field(`text ${step.key}`, { label: form.text, hint: form.text, value: step.text, change: (text) => change({ text }) })),
+      ui.column({ gap: 3 }, small(form.text), ui.field(`text ${step.key}`, { wrap: true, label: form.text, hint: form.text, value: step.text, change: (text) => change({ text }) })),
       isOfGitHub(draft) && small(form.fill),
       state.canBeReady(step.text) && ui.row(ui.button(form.useReady, () => does.useReady(step.text))),
     ],
@@ -299,12 +311,12 @@ function readyPage({ ready, words }, does) {
     top(said.title, words, does),
     small(said.intro),
     choice("ready kind", said.kind, ready.kind, [...OF_GITHUB, ...OF_AGENTS].map((id) => ({ id, title: words.kinds[id] })), does.readyKind),
-    labelled(said.text, ui.field(`ready text ${ready.id}`, { label: said.text, hint: said.text, value: ready.text, change: does.readyText })),
+    labelled(said.text, ui.field(`ready text ${ready.id}`, { wrap: true, label: said.text, hint: said.text, value: ready.text, change: does.readyText })),
     notKept(ready.textProblem),
     ready.isOwn ? ui.row(ui.button(said.original, does.original)) : !ready.textProblem && small(said.isOriginal),
     isPull ? ui.column({ gap: 3 }, small(said.words), Object.entries(said.what).map(([word, about]) => small(`{${word}}: ${about}`))) : small(said.noWords),
     ui.line(),
-    labelled(said.notice, ui.field(`ready notice ${ready.id}`, { label: said.notice, hint: said.notice, value: ready.notice, change: does.readyNotice })),
+    labelled(said.notice, ui.field(`ready notice ${ready.id}`, { wrap: true, label: said.notice, hint: said.notice, value: ready.notice, change: does.readyNotice })),
     notKept(ready.noticeProblem),
     small(`${said.empty} ${ready.noticeOriginal}`),
     small(said.whatWord),

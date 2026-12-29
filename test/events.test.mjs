@@ -37,6 +37,11 @@ test("where a rule holds: repository, whose, and labels in any case", () => {
   assert.deepEqual([does({}), does({ repositories: ["deniz/shop"] }), does({ repositories: ["elif/till"] })], [true, true, false]);
   assert.deepEqual([does({ whose: "mine" }), does({ whose: "others" }), does({ whose: "mine" }, theirs), does({ whose: "others" }, theirs)], [true, false, false, true]);
   assert.deepEqual([does({ with: "ready" }), does({ with: "CI:full" }), does({ without: "READY" }), does({ without: "CI:full" })], [true, false, false, true]);
+  // Of several, one is enough: to run, and to be left out.
+  const several = one({ labels: ["Ready", "bug"] });
+  assert.deepEqual([["ready", "CI:full"], ["CI:full", "wip"], []].map((names) => does({ with: names }, several)), [true, false, true]);
+  assert.deepEqual([["wip", "BUG"], ["CI:full", "wip"], []].map((names) => does({ without: names }, several)), [false, true, true]);
+  assert.deepEqual([does({ with: ["ready"], without: ["bug"] }, several), does({ with: undefined, without: [null, " "] }, several)], [false, true]);
   // Whatever stands there: one is asked for others' and comments count on one's own.
   assert.deepEqual([does({ whose: "mine" }, theirs, "requested"), does({ whose: "others" }, own, "comment")], [true, true]);
 });
