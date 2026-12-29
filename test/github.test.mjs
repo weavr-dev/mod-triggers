@@ -9,7 +9,7 @@ test("only what the rules need is asked, in one question", () => {
   assert.equal(ask([]), null);
   assert.equal(ask([rule("finished")]), null);
   const requested = ask([rule("requested")]);
-  assert.match(requested, /repository \{ nameWithOwner viewerPermission \}/);
+  assert.match(requested, /author \{ __typename login \} repository \{ nameWithOwner viewerPermission isPrivate \}/);
   assert.match(requested, /asked: search\(.*user-review-requested:@me/);
   assert.match(requested, /REVIEW_REQUESTED_EVENT/);
   assert.doesNotMatch(requested, /mine:|theirs:|statusCheckRollup|comments\(/);
@@ -55,6 +55,25 @@ test("who comes from outside: a fork, also one's own, and whoever is not a membe
   assert.equal(is({ isCrossRepository: undefined }), true);
   assert.equal(is({ by: null }), true);
   assert.equal(is(stranger), true);
+});
+
+test("in a private repository a person with a branch there is not from outside, whatever GitHub calls them", () => {
+  const one = (more) => read(answer({ mine: [pull(1, { isPrivate: true, by: "elif", ...more })] })).prs[0];
+  for (const authorAssociation of ["CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "NONE", undefined]) assert.equal(one({ authorAssociation }).isStranger, false, String(authorAssociation));
+  // Everybody else stays where they were.
+  const some = { authorAssociation: "CONTRIBUTOR" };
+  assert.deepEqual([one({ ...some, isCrossRepository: true }), one({ ...some, isCrossRepository: undefined }), one({ ...some, by: "a-bot" }), one({ ...some, by: null }), one({ ...some, author: { login: "elif" } })].map((pr) => pr.isStranger), [true, true, true, true, true]);
+  for (const isPrivate of [false, undefined, null, "true", 1]) assert.equal(one({ ...some, repository: "deniz/shop", isPrivate }).isStranger, true, String(isPrivate));
+  const bare = pull(1, { ...some, by: "elif" });
+  delete bare.repository.isPrivate;
+  assert.equal(read(answer({ mine: [bare] })).prs[0].isStranger, true);
+});
+
+test("the same for who writes a comment or a review there", () => {
+  const talk = { comments: [comment("c1", 4, "can", "CONTRIBUTOR"), comment("c2", 3, "a-bot", "CONTRIBUTOR"), { ...comment("c3", 2, "x", "NONE"), author: null }], wishes: [wish("w1", 4, "can", "NONE"), wish("w2", 3, "a-bot", "NONE"), wish("w3", 2, "can", "NONE", "COMMENTED")] };
+  const by = (more) => { const { comments, wishes } = read(answer({ mine: [pull(1, { ...talk, ...more })] })).prs[0]; return Object.fromEntries([...comments, ...wishes].map((one) => [one.id, one.isStranger])); };
+  assert.deepEqual(by({ isPrivate: true }), { c1: false, c2: true, c3: true, w1: false, w2: true, w3: false });
+  assert.deepEqual(by({}), { c1: true, c2: true, c3: true, w1: true, w2: true, w3: true });
 });
 
 test("what is not plain is left out", () => {

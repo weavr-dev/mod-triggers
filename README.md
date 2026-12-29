@@ -98,9 +98,15 @@ Weavr keeps these limits also then:
 
 ### People from outside
 
-Whoever opens a pull request from a fork or is not a member of the repository counts as from outside, and so does whoever writes such a comment or review, and every bot. Rules that do more than tell you leave them out and count them. **Also from people outside the repository** changes that for one rule. The agent then reads what they wrote, and a label can start checks with their code.
+These count as from outside, and rules that do more than tell you leave them out:
 
-If you are not a member of an organization yourself, GitHub does not tell you who is, and members who hide that they belong to it count as from outside.
+- a pull request from a fork, also from your own;
+- one by somebody who is not a member of the repository, and a comment or a review by such a person;
+- everything by a bot, or by an account that is gone.
+
+**In a private repository** a person whose branch is in the repository itself is not from outside, and neither is a person who writes a comment or a review there: nobody gets in who was not let in. For public repositories GitHub's word counts. It does not tell you who belongs to an organization if you do not, and members who hide it count as from outside there.
+
+**Also from people outside the repository** changes this for one rule. The agent then reads what they wrote, and a label can start checks with their code.
 
 ## What it may do
 

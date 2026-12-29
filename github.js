@@ -23,12 +23,12 @@ const FACTS = {
   requested: "timelineItems(last: 10, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { id createdAt requestedReviewer { __typename ... on User { login } } } } }",
   // Anybody can approve. Only those who may write count.
   approvals: "latestOpinionatedReviews(first: 20, writersOnly: true) { nodes { state submittedAt author { login } commit { oid } } }",
-  reviews: "reviews(last: 10, states: [CHANGES_REQUESTED, COMMENTED]) { nodes { id state submittedAt author { login } authorAssociation } }",
-  comment: "comments(last: 10) { nodes { id createdAt author { login } authorAssociation } }",
+  reviews: "reviews(last: 10, states: [CHANGES_REQUESTED, COMMENTED]) { nodes { id state submittedAt author { __typename login } authorAssociation } }",
+  comment: "comments(last: 10) { nodes { id createdAt author { __typename login } authorAssociation } }",
   checks: "statusCheckRollup { state }",
 };
 const NEEDS = { requested: ["requested"], approvals: ["approvals"], changes: ["reviews"], failed: ["checks"], passed: ["checks"], opened: [], merged: [], comment: ["comment", "reviews"] };
-const factsFor = (rules) => ["id number title url state createdAt mergedAt updatedAt headRefOid headRefName isCrossRepository authorAssociation author { login } repository { nameWithOwner viewerPermission } labels(first: 100) { nodes { name } }", ...new Set(rules.flatMap((rule) => NEEDS[rule.when.kind]).map((name) => FACTS[name]))].join(" ");
+const factsFor = (rules) => ["id number title url state createdAt mergedAt updatedAt headRefOid headRefName isCrossRepository authorAssociation author { __typename login } repository { nameWithOwner viewerPermission isPrivate } labels(first: 100) { nodes { name } }", ...new Set(rules.flatMap((rule) => NEEDS[rule.when.kind]).map((name) => FACTS[name]))].join(" ");
 
 /** One question for what these rules need; `null` if that is nothing. `known`: the repositories
  * that a rule for all of them means. */
@@ -82,25 +82,30 @@ export const againLine = (run, repository) => ["run", "rerun", plain(isRun(run),
 // ---- answers ----
 
 const time = (text) => (text ? Date.parse(text) : null);
-const isOutside = (association) => !MEMBERS.includes(association);
+/** Whether who did this comes from outside. Into a private repository nobody gets who was not let in,
+ * and GitHub calls a member who hides that they are one a contributor. Only for people: an app can
+ * act there for anybody. */
+const isOutside = ({ authorAssociation, author }, isPrivate) => !MEMBERS.includes(authorAssociation) && !(isPrivate && author?.__typename === "User");
 
 function readPull(node, me) {
   const by = (one) => one?.author?.login ?? null;
+  // Where GitHub does not say so, anybody may read and write there.
+  const isPrivate = node.repository.isPrivate === true;
   // What one did oneself is no news, and an agent with this login must not wake itself.
   const others = (nodes) => (nodes ?? []).filter((one) => one && by(one) !== me);
-  const reviews = others(node.reviews?.nodes).map((one) => ({ id: one.id, at: time(one.submittedAt), isStranger: isOutside(one.authorAssociation), state: one.state }));
+  const reviews = others(node.reviews?.nodes).map((one) => ({ id: one.id, at: time(one.submittedAt), isStranger: isOutside(one, isPrivate), state: one.state }));
   const ofState = (state) => reviews.filter((one) => one.state === state).map(({ id, at, isStranger }) => ({ id, at, isStranger }));
   return {
     repository: node.repository.nameWithOwner, number: node.number, title: node.title, address: node.url, own: by(node) === me,
     write: WRITERS.includes(node.repository.viewerPermission),
-    isStranger: node.isCrossRepository !== false || by(node) === null || isOutside(node.authorAssociation),
+    isStranger: node.isCrossRepository !== false || by(node) === null || isOutside(node, isPrivate),
     state: node.state.toLowerCase(), created: time(node.createdAt), updated: time(node.updatedAt), merged: time(node.mergedAt), oid: node.headRefOid, branch: node.headRefName,
     labels: node.labels.nodes.map((one) => one.name.toLowerCase()), checks: node.statusCheckRollup?.state ?? null,
     requests: (node.timelineItems?.nodes ?? []).filter((one) => one?.requestedReviewer?.login === me).map((one) => ({ id: one.id, at: time(one.createdAt) })),
     // For another commit than the one that is there now, nobody has approved what is in it.
     approvals: (node.latestOpinionatedReviews?.nodes ?? []).filter((one) => one?.state === "APPROVED" && one.commit?.oid === node.headRefOid).map((one) => time(one.submittedAt)).sort((a, b) => a - b),
     wishes: ofState("CHANGES_REQUESTED"),
-    comments: [...others(node.comments?.nodes).map((one) => ({ id: one.id, at: time(one.createdAt), isStranger: isOutside(one.authorAssociation) })), ...ofState("COMMENTED")],
+    comments: [...others(node.comments?.nodes).map((one) => ({ id: one.id, at: time(one.createdAt), isStranger: isOutside(one, isPrivate) })), ...ofState("COMMENTED")],
   };
 }
 const isGood = (node) => isNumber(node?.number) && isPlace(node.repository?.nameWithOwner) && isCommit(node.headRefOid);

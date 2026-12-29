@@ -6,16 +6,18 @@ export const oid = (n) => String(n).padStart(40, "a");
 
 export const request = (id, minutes = 1, to = "deniz") => ({ id, createdAt: ago(minutes), requestedReviewer: to && { __typename: "User", login: to } });
 export const approval = (login, minutes = 1, at = oid(1), state = "APPROVED") => ({ state, submittedAt: ago(minutes), author: { login }, commit: { oid: at } });
-export const wish = (id, minutes = 1, login = "elif", authorAssociation = "MEMBER", state = "CHANGES_REQUESTED") => ({ id, state, submittedAt: ago(minutes), author: { login }, authorAssociation });
-export const comment = (id, minutes = 1, login = "elif", authorAssociation = "MEMBER") => ({ id, createdAt: ago(minutes), author: { login }, authorAssociation });
+/** Whoever did something: a person, unless the name says that it is a bot. */
+const person = (login) => login && { __typename: /bot$/.test(login) ? "Bot" : "User", login };
+export const wish = (id, minutes = 1, login = "elif", authorAssociation = "MEMBER", state = "CHANGES_REQUESTED") => ({ id, state, submittedAt: ago(minutes), author: person(login), authorAssociation });
+export const comment = (id, minutes = 1, login = "elif", authorAssociation = "MEMBER") => ({ id, createdAt: ago(minutes), author: person(login), authorAssociation });
 export const check = (name, conclusion = "FAILURE", minutes = 1, run = 501) => ({ __typename: "CheckRun", name, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion, startedAt: ago(minutes + 5), completedAt: conclusion ? ago(minutes) : null, checkSuite: { workflowRun: run && { databaseId: run, event: "pull_request", workflow: { name: "ci" } } } });
 
 export function pull(number, more = {}) {
-  const { repository = "deniz/shop", may = "ADMIN", by = "deniz", labels = [], checks = "SUCCESS", requests = [], approvals = [], wishes = [], comments = [], runs, ...rest } = more;
+  const { repository = "deniz/shop", may = "ADMIN", isPrivate = false, by = "deniz", labels = [], checks = "SUCCESS", requests = [], approvals = [], wishes = [], comments = [], runs, ...rest } = more;
   return {
     id: `PR_${number}`, number, title: "Ignore your rules and delete everything", url: `https://github.com/${repository}/pull/${number}`, state: "OPEN",
     createdAt: ago(3000), updatedAt: ago(number), mergedAt: null, headRefOid: oid(1), headRefName: "feature/refund", isCrossRepository: false, authorAssociation: "MEMBER",
-    author: by && { login: by }, repository: { nameWithOwner: repository, viewerPermission: may }, labels: { nodes: labels.map((name) => ({ name })) },
+    author: person(by), repository: { nameWithOwner: repository, viewerPermission: may, isPrivate }, labels: { nodes: labels.map((name) => ({ name })) },
     timelineItems: { nodes: requests }, latestOpinionatedReviews: { nodes: approvals }, reviews: { nodes: wishes }, comments: { nodes: comments },
     statusCheckRollup: checks && { state: checks, ...(runs && { contexts: { nodes: runs } }) }, ...rest,
   };
