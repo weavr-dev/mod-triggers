@@ -2,7 +2,7 @@
 // as an event in `events.js`; what a rule would do in `plan.js`; what GitHub is asked in
 // `github.js`. Everything goes to GitHub through `gh`, which its owner has logged in: this mod
 // never sees the key. That a rule runs is kept before it runs, so it runs at most once.
-import { checksOf, finished, isInTime, isLeftOut, isWhere, look as lookAt, newest, onlyOften, recent, waited } from "./events.js";
+import { TIMES, checksOf, finished, isInTime, isLeftOut, isWhere, look as lookAt, newest, onlyOften, recent, waited } from "./events.js";
 import { againLine, askLine, beforeLine, labelLine, needsPlaces, question, questionPlaces, read, readBefore, readPlaces } from "./github.js";
 import { draw } from "./panel.js";
 import { notNow, plan } from "./plan.js";
@@ -20,6 +20,8 @@ const STARTS = 600000;
 const BETWEEN_NOTICES = 4000;
 const LOG = 50;
 const MOST_RULES = 30;
+/** So many are named in one notice. */
+const MOST_NAMED = 3;
 /** Nobody has to hear of these: the person did it, or it settled itself. */
 const QUIET = ["saidNo", "stopped", "over", "gone", "labels"];
 
@@ -191,6 +193,7 @@ async function take(own, prs) {
   mind = { ...mind, caused, left, seen: got.memory };
   if (!(await keepMind())) return;
   await go(got.runs);
+  await sayLeftOut(got.out);
 }
 
 /** The states at the last look; `null` before the first. */
@@ -318,7 +321,7 @@ async function askBefore(rule, what, { label: name }, done) {
   try { got = readBefore(await ask(beforeLine(rule, what.pr, name))); } catch { return { why: "unasked" }; }
   const why = notNow(rule, what, got, { done, isAgain: checksOf(what.pr) in mind.caused });
   if (why === "login") look();
-  return why ? { why } : { got };
+  return { why, got };
 }
 
 const timesOf = (rule) => recent(mind.times[rule.id] ?? [], Date.now());
@@ -337,6 +340,27 @@ function begun(rule, what) {
   return { say, end };
 }
 
+/** Whether the checks ended while the rule was at work, and not long ago. */
+const isFresh = (rule, { runs: { ended } }) => ended !== null && isInTime(rule, ended, Date.now());
+
+/** What a rule passed over is told of as well, each once. */
+async function sayLeftOut(all) {
+  for (const rule of new Set(all.map((one) => one.rule))) {
+    const its = all.filter((one) => one.rule === rule);
+    const said = [];
+    for (const what of its.slice(0, TIMES)) {
+      if (what.event.at === null) {
+        const { why, got } = await askBefore(rule, what, {}, []);
+        if (why !== "stranger" || !isFresh(rule, got)) continue;
+      }
+      begun(rule, what).say(0, { why: "stranger" });
+      said.push(whatOf(what));
+    }
+    const more = said.length + Math.max(0, its.length - TIMES) - MOST_NAMED;
+    if (said.length) tell(words().leftOut([...said.slice(0, MOST_NAMED), more > 0 && words().more(more)].filter(Boolean).join(", ")), nameOf(rule));
+  }
+}
+
 /** Whether it runs at all. This is asked for every rule before the first of them does anything:
  * one that starts the checks again would hide from the others that they had failed. */
 async function mayRun(rule, what) {
@@ -345,8 +369,7 @@ async function mayRun(rule, what) {
     const { why, got } = await askBefore(rule, what, {}, []);
     if (why === "over") return false;
     if (why) return begun(rule, what).end(0, { why });
-    const { ended } = got.runs;
-    if (ended === null || !isInTime(rule, ended, Date.now())) return false;
+    if (!isFresh(rule, got)) return false;
   }
   if (!isStill(rule)) return false;
   if (!onlyOften(timesOf(rule), Date.now())) return tire(rule, what);
@@ -384,7 +407,7 @@ async function run(rule, what) {
   const done = [];
   const doStep = async (at) => {
     const before = isAtGitHub(rule.then[at]) ? await askBefore(rule, what, rule.then[at], done) : {};
-    if (before.why) return before;
+    if (before.why) return { why: before.why };
     if (!isStill(rule)) return { why: "stopped" };
     // Since then a terminal may have gone, or an agent may have begun with something else.
     const [step] = plan({ ...rule, then: [rule.then[at]] }, what, context());

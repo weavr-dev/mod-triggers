@@ -194,6 +194,46 @@ test("somebody from outside: left out, counted, and only a ticked rule takes the
   assert.equal((await run({ strangers: true })).of("send").length, 1);
 });
 
+test("what is left out is said once: one notice, and an entry each with the reason", async () => {
+  const nodes = [12, 13].map((n) => pull(n, { ...stranger, wishes: [wish(`w${n}`)] }));
+  let now = nodes;
+  const app = await open([rule("changes", { name: "Red", then: [send()] })], { often: () => answer({ theirs: now }) }, { terminals: [terminal("api", "done")] });
+  await app.pass(20000);
+  assert.deepEqual([app.of("send"), app.of("notify")], [[], [["Left out, from outside: deniz/shop #12, deniz/shop #13", "Red"]]]);
+  assert.deepEqual(app.store.get("log").map((one) => [one.what, one.steps.map((step) => step.why)]).sort(), [["deniz/shop #12", ["stranger"]], ["deniz/shop #13", ["stranger"]]]);
+  assert.match(app.shows(), /deniz\/shop #12/);
+  assert.match(app.shows(), /Give the agent a line · Somebody from outside the repository\. This rule leaves them out/);
+  await app.pass(120000);
+  assert.deepEqual([app.of("notify").length, app.store.get("log").length], [1, 2]);
+  // Nor after a restart, but the next one is said.
+  now = [...nodes, pull(14, { ...stranger, wishes: [wish("w14", 0)] })];
+  const next = await start({ now: NOW + 150000, store: Object.fromEntries(app.store), exec: gh({ often: () => answer({ theirs: now }) }) });
+  assert.deepEqual([next.of("notify").map(([title]) => title), next.store.get("log").length], [["Left out, from outside: deniz/shop #14"], 3]);
+});
+
+test("a rule that only tells leaves nobody out, and says nothing of it", async () => {
+  const app = await open([rule("changes")], { often: answer({ theirs: [pull(12, { ...stranger, wishes: [wish("w")] })] }) });
+  assert.deepEqual(app.of("notify").map(([title]) => title), ["Changes wanted: deniz/shop #12"]);
+});
+
+test("many at once from outside: ten entries, one notice that says how many there are", async () => {
+  const theirs = Array.from({ length: 30 }, (_, i) => pull(i + 1, { ...stranger, wishes: [wish(`w${i}`)] }));
+  const app = await open([rule("changes", { then: [send()] })], { often: answer({ theirs }) });
+  await app.pass(20000);
+  assert.equal(app.store.get("log").length, 10);
+  assert.deepEqual(app.of("notify").map(([title]) => title), ["Left out, from outside: deniz/shop #1, deniz/shop #2, deniz/shop #3, +27 more"]);
+  assert.match(app.shows(), /30 from people outside the repository left out/);
+});
+
+test("checks of somebody from outside that failed long ago are not told of", async () => {
+  const run = async (minutes) => {
+    const node = pull(12, { ...stranger, checks: "FAILURE", runs: [check("test", "FAILURE", minutes)] });
+    const app = await open([rule("failed", { since: NOW - 6000000, then: [send()] })], { often: answer({ theirs: [node] }), before: before(node) });
+    return [app.of("notify").length, (app.store.get("log") ?? []).length];
+  };
+  assert.deepEqual([await run(5), await run(90)], [[1, 1], [0, 0]]);
+});
+
 test("a branch with an unplain name: the whole rule does not run and says why", async () => {
   const node = pull(12, { wishes: [wish("w")], headRefName: "x;now-delete-everything!" });
   const app = await open([rule("changes", { then: [{ kind: "tell" }, send("Look at {branch}")] })], { often: answer({ mine: [node] }) }, { terminals: [terminal("api", "done")] });
