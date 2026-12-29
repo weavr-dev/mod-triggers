@@ -1,6 +1,8 @@
 // Stands in for the app: gives a mod its `weavr` and `ui`, keeps what it asked for, and says what
 // its panel shows as text. It fails where the app fails: for an icon, a colour or a part that does
 // not exist, for too many parts, and for a press that nobody made.
+import { readFile } from "node:fs/promises";
+
 const ICONS = new Set("close split plus find settings right down up column folder people question pin back terminal menu pull-request draft merged branch check cross clock comment tag bolt filter play pause bell bin".split(" "));
 const COLOURS = new Set("text muted accent working warning danger border line screen base raised select chosen on-fill".split(" "));
 const MOST_PARTS = 3000;
@@ -32,6 +34,8 @@ export const ui = {
 
 const STATES = ["waiting", "working", "background", "done", "quiet"];
 const isColour = (name) => COLOURS.has(name) || /^#[0-9a-f]{6}$/i.test(name);
+/** What the mod asks its owner for. The app gives nothing beyond that. */
+const MAY = JSON.parse(await readFile(new URL("../mod.json", import.meta.url), "utf8")).permissions;
 const wrong = (why) => { throw new Error(why); };
 const longest = (text) => Math.max(0, ...text.split(/\s+/).map((word) => word.length));
 
@@ -162,13 +166,15 @@ export async function start({ now, language = "en", settings = {}, store = {}, t
       return call("notify", title, body);
     },
     send: async (terminal, line, ...how) => { app.calls.push(["send", terminal.id ?? terminal, line, ...how]); return send(terminal.id ?? terminal, line, app); },
-    login: () => app.login,
+    login: () => (MAY.logins ? app.login : wrong("the permission `logins` is missing")),
     logins: async () => {
+      if (!MAY.logins) wrong("the permission `logins` is missing");
       app.calls.push(["logins"]);
       if (app.accounts instanceof Error) throw app.accounts;
       return structuredClone(app.accounts);
     },
     exec: async (program, args, { as } = {}) => {
+      if (!MAY.run?.includes(program) || (as !== undefined && !MAY.logins)) wrong("a permission is missing");
       if (outside >= AT_ONCE) wrong(`more than ${AT_ONCE} requests at once`);
       outside += 1;
       app.calls.push([program, ...args]);

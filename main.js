@@ -118,8 +118,14 @@ const begin = (rule) => ({ ...rule, on: true, stopped: false, since: Date.now() 
 
 // ---- the logins of `gh` ----
 
+/** The lane with the fewest logins in it. */
+function freeLane() {
+  const used = [...known.values()].map((of) => of.lane);
+  const count = (lane) => used.filter((one) => one === lane).length;
+  return Array.from({ length: LANES }, (_, lane) => lane).sort((a, b) => count(a) - count(b))[0];
+}
 function about(login) {
-  if (!known.has(login)) known.set(login, { login, lane: known.size % LANES, places: null, placesAt: 0, labels: new Map(), isPreparing: false, trouble: null, isLooking: false, isWanted: false, soon: null });
+  if (!known.has(login)) known.set(login, { login, lane: freeLane(), places: null, placesAt: 0, labels: new Map(), isPreparing: false, trouble: null, isLooking: false, isWanted: false, soon: null });
   return known.get(login);
 }
 /** For whom a rule works, as `gh` writes it; `undefined` if it has no such login. */

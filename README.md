@@ -29,7 +29,7 @@ It speaks English and Turkish, and takes the colours of the app.
 - The Weavr app, version 1.0.51 or later.
 - For rules about pull requests, GitHub's program [`gh`](https://cli.github.com). Log in once with `gh auth login` in a terminal; do it again for a second account. The mod uses these logins and never sees your keys.
 
-**From an earlier version.** Version 1.4 asks for one more permission, `logins`, so the mod stops until you have agreed once more on its settings page. Your rules, what they have seen and what happened stay. A rule keeps the account it had. One that rested because `gh` used another account works again, beginning with what is younger than an hour.
+**From an earlier version.** Version 1.4 asks for one more permission, `logins`, so the mod stops until you have agreed once more on its settings page. Your rules, what they have seen and what happened stay. A rule keeps the account it had. One that rested because `gh` used another account works again, beginning with what comes next or, if it has worked before, with what is younger than an hour.
 
 ## How to use it
 

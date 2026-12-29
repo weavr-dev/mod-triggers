@@ -466,6 +466,21 @@ test("a login that was gone and is back begins without what was known of it", as
   assert.equal(asked(app, "places").length, 3);
 });
 
+test("two logins never wait for each other, also after one of them was gone", async () => {
+  let isSlow = false;
+  const often = (args, app_, as) => (as === "elif" && isSlow ? new Promise(() => {}) : answer({ login: as, mine: [pull(12, { by: as })] }));
+  const app = await open([rule("failed", { login: "deniz", where: { whose: "mine" } }), rule("failed", { login: "elif", where: { whose: "mine" } })], { often }, two);
+  app.accounts = { logins: ["elif"], active: "elif" };
+  await app.pass(31000);
+  app.accounts = { logins: ["deniz", "elif"], active: "deniz" };
+  await app.pass(31000);
+  isSlow = true;
+  await app.pass(31000);
+  const n = askedAs(app, "deniz");
+  await app.pass(61000);
+  assert.equal(askedAs(app, "deniz"), n + 2);
+});
+
 test("a login that gets no answer, or was asked too often, stops no other", async () => {
   for (const [often, words] of [[() => new Promise(() => {}), null], [fail("API rate limit exceeded"), /@elif: GitHub was asked too often/]]) {
     const app = await open([rule("failed", { login: "elif", where: { whose: "mine" } }), rule("failed", { where: { whose: "mine" } })], { often: (args, app_, as) => (as === "elif" ? (typeof often === "function" ? often() : often) : answer({ mine: [pull(12)] })) }, two);
@@ -1338,6 +1353,14 @@ test("what happened: the last fifty, each opens its page", async () => {
 test("what was kept and is broken is left out", async () => {
   const app = await open([rule("failed", { name: "Red" }), { id: "x" }, null].filter(Boolean), {}, { store: { rules: [rule("failed", { name: "Red" }), { id: "x" }, null], log: "x", mind: 5 } });
   assert.match(app.shows(), /\[x\] Red/);
+});
+
+test("the app has to have the parts that the form is made of", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { needs, permissions } = JSON.parse(await readFile(new URL("../mod.json", import.meta.url), "utf8"));
+  const [, , patch] = needs.split(".").map(Number);
+  assert.ok(needs.startsWith("1.0.") && patch >= 51, needs);
+  assert.deepEqual(permissions, { terminals: true, notify: true, send: true, act: true, run: ["gh"], logins: true });
 });
 
 test("nothing at GitHub is changed by looking, however long", async () => {
