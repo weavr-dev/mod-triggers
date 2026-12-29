@@ -18,7 +18,7 @@ Rules you make yourself: when something happens to a pull request or an agent, d
 
 **It never merges, never approves and never comments.** There is no step for that.
 
-![The panel from close: rules, one that needs a newer app, and what happened last](pictures/panel.png)
+![The panel from close: two rules, each with its account and conditions, and what happened last](pictures/panel.png)
 
 It speaks English and Turkish, and takes the colours of the app.
 
@@ -35,7 +35,7 @@ It speaks English and Turkish, and takes the colours of the app.
 
 ### Make a rule
 
-![The page of a rule: when, where and then](pictures/rule.png)
+![The page of a rule: what has to happen, in which pull requests, with labels in their colours, and what it does](pictures/rule.png)
 
 1. Press **New rule** and take one of these, or an empty one:
    - *Review what I am asked to review* gives an agent in the workspace named like the repository the task to review the pull request. If none is free there, a new one starts.
