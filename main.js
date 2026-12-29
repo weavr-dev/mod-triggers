@@ -196,18 +196,20 @@ const atGitHub = () => (paused ? [] : rules.filter((rule) => isActive(rule) && i
 const isIdle = (of) => of.soon === null && !of.isLooking;
 
 let later = null;
+function lookLater(wait, how = () => look(isIdle)) {
+  if (later !== null) clearTimeout(later);
+  later = setTimeout(how, wait);
+}
 /** Looks for each login that has rules at work, on its own; `isMeant`: for which of them. */
 async function look(isMeant = () => true) {
-  if (later !== null) clearTimeout(later);
-  later = null;
   // A rule can come to work by a setting of the app, of which nobody tells.
-  if (!atGitHub().length) return void (later = setTimeout(() => look(isIdle), SELDOM));
+  if (!atGitHub().length) return lookLater(SELDOM);
   await findAccounts().catch(() => {});
   const wanted = atGitHub();
   for (const login of new Set(wanted.map(loginOf).filter(Boolean))) if (isMeant(about(login))) lookAs(about(login));
-  if (trouble) later = setTimeout(() => look(isIdle), SELDOM);
+  if (trouble) lookLater(SELDOM);
   // A login that comes back is noticed by `follow` in most cases.
-  else if (wanted.some(isGone)) later = setTimeout(() => { isStale = true; look(isIdle); }, RARE);
+  else if (wanted.some(isGone)) lookLater(RARE, () => { isStale = true; look(isIdle); });
 }
 const lookFor = (rule) => look(({ login }) => login === loginOf(rule));
 
@@ -780,7 +782,7 @@ function troubles() {
 
 weavr.view(() =>
   draw({
-    page, rules, paused, log, accounts, isGone, troubles: troubles(), account: draft && loginOfDraft(), places: ofDraft()?.places ?? null, agents: agents() ?? [], terminals: weavr.terminals(), workspaces, isMore: draft && isUnfolded(), labels: draft && labelsNow(), isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
+    page, rules, paused, log, accounts, isGone, troubles: troubles(), account: draft && loginOfDraft(), places: ofDraft()?.places ?? null, canAsk: Boolean(ofDraft()), agents: agents() ?? [], terminals: weavr.terminals(), workspaces, isMore: draft && isUnfolded(), labels: draft && labelsNow(), isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
     draft: draft && { ...draft, problems: problems(whole()) }, canStart: canStart(), isActive, nameOf, may: may(), reason, canTry: (entry) => Boolean(toTry(entry)),
     ready: page === "ready" && readyPage(), canBeReady: (text) => text !== readyNow(draft.when.kind) && !textProblem(draft.when.kind, text),
     templates: templates(language(), { agent: agents()?.[0]?.id, canStart: canStart(), text: readyNow }), words: words(), now: Date.now(),

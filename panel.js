@@ -131,7 +131,7 @@ function whom({ account, accounts, words: { form } }, does) {
   return choice("account", form.account, value, all.map((id) => ({ id, title: `@${id}`, ...(!logins.includes(id) && { about: form.notInGh }) })), does.account);
 }
 
-function repositories(draft, { words: { all, form }, places, troubles }, does) {
+function repositories(draft, { words: { all, form }, places, canAsk, troubles }, does) {
   const chosen = draft.where.repositories ?? [];
   const names = (places ?? []).map((place) => place.name);
   // One that GitHub does not list stays in the rule until its owner takes it out.
@@ -141,7 +141,7 @@ function repositories(draft, { words: { all, form }, places, troubles }, does) {
   const rows = [...missing, ...listed];
   return [
     rows.length > 0 && ui.column({ gap: 3 }, small(form.repositories), ui.choice("repositories", { label: all, many: true, value: chosen, choices: rows, change: does.repositories })),
-    !places && !troubles.length && small(form.askingPlaces),
+    !places && canAsk && !troubles.length && small(form.askingPlaces),
     Boolean(places) && !rows.length && small(form.noPlaces),
     !chosen.length && rows.length > 0 && small(form.allOfThem),
   ];
@@ -159,8 +159,8 @@ function labelChoice(id, { label, value, none }, { labels, words: { form } }, ch
   return choice(id, label, value ? idOf(value) : none ? NONE : undefined, all, (chosen) => change(chosen === NONE ? "" : all.find((row) => row.id === chosen).title));
 }
 /** What is to be known about the labels beside the choice. */
-const aboutLabels = ({ labels, troubles, words: { form } }) => [
-  !labels.isAsked && !troubles.length && small(form.askingLabels), labels.isAsked && !labels.list.length && small(form.noLabels), labels.isAsked && !labels.isAll && small(form.notAll),
+const aboutLabels = ({ labels, canAsk, troubles, words: { form } }) => [
+  !labels.isAsked && canAsk && !troubles.length && small(form.askingLabels), labels.isAsked && !labels.list.length && small(form.noLabels), labels.isAsked && !labels.isAll && small(form.notAll),
 ];
 
 /** Conditions that few rules need, folded until one is set. */
@@ -190,7 +190,7 @@ function strangers(draft, { words, places, left }, does) {
 }
 
 function where(draft, state, does) {
-  const { words, workspaces } = state;
+  const { words, workspaces, accounts, account, isGone } = state;
   const { form } = words;
   const at = draft.where;
   if (!isOfGitHub(draft)) {
@@ -199,6 +199,8 @@ function where(draft, state, does) {
   }
   return [
     whom(state, does),
+    isGone({ ...draft, login: account }) && note("pause", "warning", words.rests(account)),
+    accounts?.logins.length === 0 && !account && note("cross", "warning", words.noGhLogin),
     !["requested", "comment"].includes(draft.when.kind) && choice("whose", form.whose, at.whose, Object.entries(words.whose).map(([id, name]) => ({ id, title: name })), (whose) => does.where({ whose })),
     repositories(draft, state, does),
     more(draft, state, does),
@@ -230,7 +232,7 @@ function who(step, { words: { form }, terminals }, change) {
 const nameOfStep = (kind, words) => words.steps[kind === "start" ? "task" : kind];
 
 function stepForm(step, i, draft, state, does) {
-  const { words, workspaces, agents, may } = state;
+  const { words, workspaces, agents } = state;
   const { form } = words;
   const change = (more) => does.step(step.key, more);
   const [isLine, isStart, canBeBoth] = [step.kind === "send", step.kind === "start", isEither(step)];
@@ -251,16 +253,14 @@ function stepForm(step, i, draft, state, does) {
       isOfGitHub(draft) && small(form.fill),
       state.canBeReady(step.text) && ui.row(ui.button(form.useReady, () => does.useReady(step.text))),
     ],
-    (isLine || canBeBoth) && small(words.lines[may.lines] ?? words.lines.unknown),
-    isStart && may.start !== "unseen" && small(state.canStart ? words.startsAsk : words.noStart),
-    canBeBoth && may.start === "unseen" && small(words.startsUnseen),
-    (step.kind === "add" || step.kind === "remove") && [labelChoice(`label ${step.key}`, { label: form.label, value: step.label }, state, (label) => change({ label })), aboutLabels(state)],
+    (step.kind === "add" || step.kind === "remove") && isOfGitHub(draft) && [labelChoice(`label ${step.key}`, { label: form.label, value: step.label }, state, (label) => change({ label })), aboutLabels(state)],
   );
 }
 
 function editPage(state, does) {
-  const { draft, words, canStart, isSure } = state;
+  const { draft, words, canStart, isSure, may } = state;
   const { form } = words;
+  const more = { send: form.onlyOpen, start: form.orNew };
   const { kind, count, minutes } = draft.when;
   const steps = stepsFor(draft).filter((one) => one !== "start" || canStart);
   const isOff = draft.problems.length > 0 || (!canStart && startsAgent(draft));
@@ -276,7 +276,9 @@ function editPage(state, does) {
     ui.line(), title(words.then),
     // Alone in its column: the app counts what stands in it.
     ui.column({ gap: 10, order: does.order }, draft.then.map((step, i) => stepForm(step, i, draft, state, does))),
-    draft.then.length < MOST_STEPS && ui.choice("add", { label: form.add, choices: steps.map((id) => ({ id, title: nameOfStep(id, words) })), change: does.add }),
+    draft.then.length < MOST_STEPS && ui.choice("add", { label: form.add, choices: steps.map((id) => ({ id, title: nameOfStep(id, words), ...(id in more && { about: more[id] }) })), change: does.add }),
+    givesLine(draft) && small(words.lines[may.lines] ?? words.lines.unknown),
+    startsAgent(draft) && (may.start !== "unseen" ? small(canStart ? words.startsAsk : words.noStart) : draft.then.some(isEither) && small(words.startsUnseen)),
     ui.line(),
     draft.problems.map((name) => note("cross", "warning", words.problems[name])),
     small(form.isNew),

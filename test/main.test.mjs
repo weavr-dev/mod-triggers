@@ -61,6 +61,15 @@ test("`gh` is missing, or did not say its logins: said, and asked again later", 
   }
 });
 
+test("while the logins cannot be had they are asked for seldom, however often a rule was turned on", async () => {
+  const app = await open([rule("failed", { name: "Red" })], {}, { accounts: new Error("`gh` did not say which logins it has") });
+  for (let i = 0; i < 6; i += 1) app.press("Red");
+  await app.settle();
+  const n = app.of("logins").length;
+  await app.pass(3600000);
+  assert.ok(app.of("logins").length - n <= 12, String(app.of("logins").length - n));
+});
+
 test("nothing is up: calm, and asked seldom", async () => {
   const app = await open([rule("failed", { where: { whose: "mine" } })]);
   assert.match(app.shows(), /All quiet/);
@@ -622,6 +631,28 @@ test("an agent that waits: tried again only while it still waits for the same", 
   }
 });
 
+test("nobody can be asked for this rule: said, and it is not called asking", async () => {
+  for (const [of, more, words] of [[{ login: "can", then: [{ kind: "add", label: "" }] }, {}, /`gh` is not logged in as @can/], [{ then: [{ kind: "add", label: "" }] }, { accounts: { logins: [], active: null } }, /`gh` is not logged in as @deniz/]]) {
+    const app = await formOf(of, more);
+    assert.match(app.shows(), words);
+    assert.doesNotMatch(app.shows(), /Asking GitHub/);
+    fits(app);
+  }
+  const empty = await open([], {}, { accounts: { logins: [], active: null } });
+  await empty.press("Empty rule");
+  assert.match(empty.shows(), /`gh` is not logged in\. Run/);
+  assert.doesNotMatch(empty.shows(), /Asking GitHub/);
+  const agents = await formOf({ then: [{ kind: "add", label: "x" }] });
+  await agents.choose("kind", "finished");
+  assert.doesNotMatch(agents.shows(), /Asking GitHub/);
+  assert.equal(choiceBy(agents, "label "), undefined);
+});
+
+test("what Weavr shows first is said once, however many steps there are", async () => {
+  const app = await formOf({ then: [send(), send(), either[0]] }, demo);
+  assert.equal(app.shows().match(/shows you each line/g).length, 1);
+});
+
 // ---- ready texts ----
 
 const field = (app, label) => app.parts("field").find((one) => one.label === label);
@@ -1041,7 +1072,7 @@ test("steps are added, moved and removed; the risk of strangers stands beside it
   await app.choose("add", "tell");
   await app.choose("add", "send");
   assert.match(app.shows(), /\[ \] Also for people from outside/);
-  assert.match(app.shows(), /forks and bots are skipped/);
+  assert.match(app.shows(), /skips people who are not members, forks and bots/);
   assert.ok(!app.parts("choice").find((one) => one.id === "add").choices.some((one) => one.id === "start"), "this app cannot start agents");
   await app.drag(1, 0);
   await app.type(app.parts("field").find((one) => one.label === WORDS.en.form.text).id, "Look at {title}");
