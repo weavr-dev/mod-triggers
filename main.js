@@ -4,7 +4,8 @@
 // of the rule for which it is: this mod
 // never sees the key. That a rule runs is kept before it runs, so it runs at most once.
 import { inside, isSameLogin, usual } from "./account.js";
-import { TIMES, checksOf, finished, isInTime, isLeftOut, isWhere, look as lookAt, newest, onlyOften, recent, waited } from "./events.js";
+import { canTry, doneOf, mark, refused, whatIsKept } from "./again.js";
+import { TIMES, checksOf, finished, isInTime, isLeftOut, isPlaceOf, isWhere, look as lookAt, newest, onlyOften, recent, waited } from "./events.js";
 import { againLine, askLine, beforeLine, labelLine, needsPlaces, question, questionPlaces, read, readBefore, readPlaces } from "./github.js";
 import { draw } from "./panel.js";
 import { notNow, plan } from "./plan.js";
@@ -80,7 +81,8 @@ const canStart = () => agents() !== null && may().start !== "no";
 const isActive = (rule) => rule.on && !problems(rule).length && (canStart() || !startsAgent(rule));
 const nameOf = (rule) => rule.name.trim() || words().kinds[rule.when.kind];
 
-const keep = (key, value) => weavr.store.set(key, value).catch(() => { cannotKeep = true; });
+/** Says whether it was kept. */
+const keep = (key, value) => weavr.store.set(key, value).then(() => true, () => { cannotKeep = true; return false; });
 /** Says whether it was kept: what is not kept may run twice, so it does not run. */
 async function keepMind() {
   const now = JSON.stringify(mind);
@@ -345,7 +347,6 @@ function give(id, wait) {
   mind = { ...mind, given: { ...mind.given, [id]: { until: Date.now() + wait, hasBegun } } };
   return keepMind();
 }
-const refused = ({ message }) => (/said no/.test(message) ? { why: "saidNo" } : /not free/.test(message) ? { why: "notFree" } : { why: "app", said: message });
 
 /** What came of a step: `did`, or `why` it was not done and what was `said`. */
 const DO = {
@@ -355,13 +356,13 @@ const DO = {
   },
   async send(rule, { terminal, text }) {
     coming.push(terminal.id);
-    try { await weavr.send(terminal.id, text); } catch (error) { return refused(error); } finally { coming.splice(coming.indexOf(terminal.id), 1); }
+    try { await weavr.send(terminal.id, text); } catch (error) { return refused(error.message); } finally { coming.splice(coming.indexOf(terminal.id), 1); }
     await give(terminal.id, BEGINS);
     return { did: "done" };
   },
   async start(rule, { agent, workspace, name, text }) {
     let made = null;
-    try { made = await weavr.start({ agent, workspace, name, task: text }); } catch (error) { return refused(error); }
+    try { made = await weavr.start({ agent, workspace, name, task: text }); } catch (error) { return refused(error.message); }
     await give(made.id, STARTS);
     return { did: "done" };
   },
@@ -396,9 +397,9 @@ async function askBefore(rule, what, { label: name }, done) {
 
 const timesOf = (rule) => recent(mind.times[rule.id] ?? [], Date.now());
 
-/** One run in the list of what happened. */
-function begun(rule, what) {
-  let entry = { id: `${Date.now()} ${(number += 1)}`, at: Date.now(), name: rule.name, kind: rule.when.kind, what: whatOf(what), address: what.pr?.address ?? null, steps: rule.then.map((step) => ({ kind: isEither(step) ? "either" : step.kind })) };
+const kindOf = (step) => ({ kind: isEither(step) ? "either" : step.kind });
+/** One run in the list of what happened; `entry`: the one that goes on. */
+function begun(rule, what, entry = { id: `${Date.now()} ${(number += 1)}`, at: Date.now(), name: rule.name, kind: rule.when.kind, what: whatOf(what), address: what.pr?.address ?? null, steps: rule.then.map(kindOf), again: whatIsKept(rule, what) }) {
   const say = (at, result) => {
     entry = { ...entry, steps: entry.steps.map((step, i) => (i === at ? { kind: step.kind, ...result } : step)) };
     report(entry);
@@ -466,15 +467,17 @@ function inTurn(work) {
   return next;
 }
 
-async function run(rule, what) {
-  const { say, end } = begun(rule, what);
+/** `entry`: one that was not finished. What was done in it stays done. */
+async function run(rule, what, entry) {
+  const { say, end } = begun(rule, what, entry);
+  const first = entry ? doneOf(entry) : 0;
   // If one step cannot be done as it is written, none is.
-  const planned = plan(rule, what, context());
+  const planned = plan({ ...rule, then: rule.then.slice(first) }, what, context());
   const cannot = planned.findIndex((step) => step.why);
-  if (cannot >= 0) return end(cannot, { kind: planned[cannot].kind, why: planned[cannot].why, place: planned[cannot].workspace });
-  if (!(await keepMind())) return end(0, { why: "noStore" });
+  if (cannot >= 0) return end(first + cannot, { kind: planned[cannot].kind, why: planned[cannot].why, place: planned[cannot].workspace });
+  if (!(await keepMind())) return end(first, { why: "noStore" });
 
-  const done = [];
+  const done = rule.then.slice(0, first).map((step) => step.kind);
   const doStep = async (at) => {
     const before = isAtGitHub(rule.then[at]) ? await askBefore(rule, what, rule.then[at], done) : {};
     if (before.why) return { why: before.why };
@@ -486,13 +489,48 @@ async function run(rule, what) {
     if (isEither(rule.then[at])) say(at, { kind: step.kind, waits: true });
     return DO[step.kind](rule, step, before.got, what);
   };
-  for (let at = 0; at < rule.then.length; at += 1) {
+  for (let at = first; at < rule.then.length; at += 1) {
     say(at, { waits: true });
     const result = await (isAtGitHub(rule.then[at]) ? inTurn(() => doStep(at)) : doStep(at));
     if (result.why) return end(at, result);
     say(at, result);
     done.push(rule.then[at].kind);
   }
+}
+
+/** The rule of an entry, if what was not done in it can be tried again now. */
+function toTry(entry) {
+  const rule = paused ? undefined : rules.find((one) => one.id === entry.again?.rule);
+  return rule && isActive(rule) && canTry(entry, rule) ? rule : null;
+}
+
+/** Whether it is still so, asked now: `what` it is about, or `why` not. */
+async function asItIsNow(rule, { event, pr, terminal }, done) {
+  if (pr) {
+    const { why, got } = await askBefore(rule, { pr, event }, {}, done);
+    return why ? { why } : isPlaceOf(rule, got.pr) ? { what: { pr: got.pr, event } } : { why: "stopped" };
+  }
+  const now = weavr.terminals().find((one) => one.id === terminal.id);
+  const isSo = rule.when.kind !== "waited" || (now?.state === "waiting" && event.key === `${now.id} ${now.since}`);
+  if (!isSo) return { why: "over" };
+  return isWhere(rule, now ?? terminal) ? { what: { terminal: now ?? terminal, event } } : { why: "stopped" };
+}
+
+/** A press does what was not done, once. It counts not as one of the ten times: somebody looks. */
+async function tryAgain(id) {
+  const old = log.find((one) => one.id === id);
+  const rule = old && toTry(old);
+  if (!rule) return;
+  const first = doneOf(old);
+  const steps = rule.then.map((step, i) => (i < first ? old.steps[i] : { ...kindOf(step), ...(i === first && { waits: true }) }));
+  const entry = { ...old, at: Date.now(), steps, again: { ...old.again, steps: mark(rule.then) } };
+  // From here on nobody can press it. Closed now, it is not certain whether it was done.
+  report(entry);
+  const { end } = begun(rule, old.again, entry);
+  if (!(await keep("log", log))) return end(first, { why: "noStore" });
+  const { why, what } = await asItIsNow(rule, old.again, rule.then.slice(0, first).map((step) => step.kind));
+  if (why) return end(first, { why });
+  await run(rule, what, entry);
 }
 
 function tire(rule, what) {
@@ -596,6 +634,7 @@ const does = {
   empty: () => open(EMPTY, true),
   edit: (rule) => open(rule, false),
   log: () => { page = "log"; },
+  again: (id) => { tryAgain(id).catch((error) => console.log(error.message)); },
   open: (address) => weavr.open(address),
   try: tryOut,
   tryDraft: () => tryOut(whole()),
@@ -656,7 +695,7 @@ function troubles() {
 weavr.view(() =>
   draw({
     page, rules, paused, log, accounts, isGone, troubles: troubles(), account: draft && loginOfDraft(), places: (draft && known.get(inside(accounts?.logins ?? [], loginOfDraft()))?.places) ?? null, agents: agents() ?? [], terminals: weavr.terminals(), workspaces, find, isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
-    draft: draft && { ...draft, problems: problems(whole()) }, canStart: canStart(), isActive, nameOf, may: may(), reason,
+    draft: draft && { ...draft, problems: problems(whole()) }, canStart: canStart(), isActive, nameOf, may: may(), reason, canTry: (entry) => Boolean(toTry(entry)),
     templates: templates(weavr.language, { agent: agents()?.[0]?.id, canStart: canStart() }), words: words(), now: Date.now(),
   }, does));
 

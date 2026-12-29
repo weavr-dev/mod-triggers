@@ -22,6 +22,7 @@ const fits = (app, width = 260) => { app.shows(); assert.ok(app.least <= width, 
 const terminal = (id, state, more) => ({ id, name: id, workspace: "shop", agent: "Demo Agent", about: "", state, since: NOW, started: NOW, shared: false, current: false, ...more });
 const send = (text = "Look at {address}") => ({ kind: "send", workspace: null, text });
 const label = [{ kind: "add", label: "CI:full" }];
+const wishedNow = () => { const node = pull(12, { wishes: [wish("w")] }); return { often: answer({ mine: [node] }), before: before(node) }; };
 const twice = [approval("elif", 5), approval("can", 3)];
 
 // ---- how it looks ----
@@ -506,6 +507,119 @@ test("the form of a rule whose login is gone still names it, and offers the othe
   assert.equal(app.store.get("rules")[0].login, "can");
 });
 
+// ---- trying again ----
+
+const canPress = (app, name) => app.shows().includes(`[${name}]`);
+const busy = () => { throw new Error("the agent was not free in time"); };
+
+test("the agent was not free: one press does what was not done, and what was done is not done twice", async () => {
+  const node = pull(12, { approvals: twice });
+  let isFree = false;
+  const app = await open([rule("approvals", { then: [...label, send(), { kind: "tell" }] })], { often: answer({ mine: [node] }), before: before(node) }, { terminals: [terminal("api", "done")], send: () => isFree || busy() });
+  assert.deepEqual(steps(app)[0].map((step) => step.did ?? step.why ?? null), ["done", "notFree", null]);
+  assert.ok(canPress(app, "Try again"));
+  fits(app);
+  isFree = true;
+  const before_ = asked(app, "before").length;
+  await app.press("Try again");
+  assert.deepEqual([changes(app).length, app.of("send").length], [1, 2]);
+  assert.ok(asked(app, "before").length > before_, "GitHub is asked again right before");
+  assert.deepEqual(steps(app), [[{ kind: "add", did: "done" }, { kind: "send", did: "done" }, { kind: "tell", did: "done" }]]);
+  assert.ok(!canPress(app, "Try again"));
+});
+
+test("still not free: it can be tried once more, and each press does it once", async () => {
+  let say = null;
+  const app = await open([rule("changes", { then: [send()] })], wishedNow(), { terminals: [terminal("api", "done")], send: (id, line, now) => (now.of("send").length === 1 ? busy() : new Promise((_, no) => { say = no; })) });
+  await app.press("Try again");
+  assert.ok(!canPress(app, "Try again"), "while it waits there is nothing to press");
+  say(new Error("the agent was not free in time"));
+  await app.settle();
+  assert.ok(canPress(app, "Try again"));
+  assert.equal(app.of("send").length, 2);
+  assert.equal(app.store.get("log").length, 1);
+});
+
+test("the button is there after a restart, and what was done stays done", async () => {
+  const node = pull(12, { approvals: twice });
+  const github = { often: answer({ mine: [node] }), before: before(node) };
+  const app = await open([rule("approvals", { then: [...label, send()] })], github, { terminals: [terminal("api", "done")], send: busy });
+  const next = await start({ now: NOW + 3 * 3600000, store: Object.fromEntries(app.store), exec: gh(github), terminals: [terminal("api", "done")] });
+  assert.deepEqual([changes(next), next.of("send")], [[], []]);
+  await next.press("Try again");
+  assert.deepEqual([changes(next), next.of("send").length], [[], 1]);
+});
+
+test("closed in the middle of trying again: nobody knows, so there is no button", async () => {
+  const app = await open([rule("changes", { then: [send()] })], wishedNow(), { terminals: [terminal("api", "done")], send: (id, line, now) => (now.of("send").length === 1 ? busy() : new Promise(() => {})) });
+  await app.press("Try again");
+  const next = await start({ now: NOW + 5000, store: Object.fromEntries(app.store), exec: gh(wishedNow()), terminals: [terminal("api", "done")] });
+  assert.match(next.shows(), /not certain/);
+  assert.ok(!canPress(next, "Try again"));
+});
+
+test("a pull request that is over by then is not run, nor one of others or with other labels", async () => {
+  const of = { by: "can", wishes: [wish("w")], labels: ["ready"] };
+  for (const [more, words] of [[{ state: "MERGED", mergedAt: ago(0) }, /not so any more/], [{ state: "CLOSED" }, /not so any more/], [{ labels: [] }, /labels are others/], [{ ...stranger }, /from outside/], [{}, null]]) {
+    const app = await open([rule("changes", { where: { with: "ready" }, then: [send()] })], { often: answer({ theirs: [pull(12, of)] }), before: before(pull(12, { ...of, ...more })) }, { terminals: [terminal("api", "done")], send: busy });
+    await app.press("Try again");
+    assert.equal(app.of("send").length, words ? 1 : 2);
+    if (words) assert.match(app.shows(), words);
+  }
+});
+
+test("no button: a no, what is not certain, a rule that is off, gone or paused, and a rule for other repositories runs nothing", async () => {
+  for (const said of ["the person said no", "nobody knows whether the agent was started"]) {
+    const app = await open([rule("changes", { then: [send()] })], wishedNow(), { terminals: [terminal("api", "done")], send: () => { throw new Error(said); } });
+    assert.ok(!canPress(app, "Try again"), said);
+  }
+  const app = await open([rule("changes", { id: "r", name: "Red", then: [send()] })], wishedNow(), { terminals: [terminal("api", "done")], send: busy });
+  await app.press("Red");
+  assert.ok(!canPress(app, "Try again"));
+  await app.press("Red");
+  await app.press("Pause all");
+  assert.ok(!canPress(app, "Try again"));
+  await app.press("Go on");
+  assert.ok(canPress(app, "Try again"));
+  const moved = await start({ now: NOW, store: { ...Object.fromEntries(app.store), rules: [{ ...app.store.get("rules")[0], where: { ...app.store.get("rules")[0].where, repositories: ["elif/till"] } }] }, exec: gh(wishedNow()), terminals: [terminal("api", "done")] });
+  await moved.press("Try again");
+  assert.deepEqual(moved.of("send"), []);
+  const gone = await start({ now: NOW, store: { ...Object.fromEntries(app.store), rules: [] }, exec: gh(wishedNow()) });
+  assert.doesNotMatch(gone.shows(), /Try again/);
+});
+
+test("the chosen agent is always busy: its owner takes a free one, and tries again with that", async () => {
+  const web = { id: "web", name: "web", workspace: "shop" };
+  const app = await open([rule("changes", { then: [{ ...either[0], to: web }] })], wishedNow(), { ...demo, terminals: [terminal("web", "working"), terminal("api", "done")], send: (id) => id === "api" || busy() });
+  await app.press("Change");
+  await app.choose(app.parts("choice").find((one) => one.id.startsWith("who ")).id, "any");
+  await app.press("Save and turn on");
+  await app.press("Try again");
+  assert.deepEqual(app.of("send").map(([id]) => id), ["web", "api"]);
+});
+
+test("when it cannot be kept that it is tried again, it is not", async () => {
+  const kept = new Map(Object.entries({ rules: [rule("changes", { id: "r", then: [send()] })], mind: { seen: { r: {} } } }));
+  let isFull = false;
+  const store = { get: (key, otherwise = null) => structuredClone(kept.get(key)) ?? otherwise, set: async (key, value) => { if (isFull) throw new Error("more than 1 MB"); kept.set(key, structuredClone(value)); }, remove: async () => {}, keys: () => [] };
+  const app = await start({ now: NOW, exec: gh(wishedNow()), terminals: [terminal("api", "done")], send: busy, more: { store } });
+  isFull = true;
+  await app.press("Try again");
+  assert.equal(app.of("send").length, 1);
+});
+
+test("an agent that waits: tried again only while it still waits for the same", async () => {
+  const waits = (minutes) => terminal("api", "waiting", { since: NOW - minutes * 60000 });
+  const of = rule("waited", { then: [{ kind: "send", workspace: "till", text: "Look" }] });
+  for (const [now, n] of [[waits(6), 1], [waits(0), 0], [terminal("api", "working"), 0]]) {
+    const app = await open([of], {}, { terminals: [waits(6)] });
+    assert.match(app.shows(), /No agent in the workspace till/);
+    app.terminals = [now, terminal("other", "done", { workspace: "till" })];
+    await app.press("Try again");
+    assert.equal(app.of("send").length, n);
+  }
+});
+
 // ---- what an earlier version kept ----
 
 /** As version 1.3.0 left it: rules of two logins, of which `gh` used deniz, and what had happened. */
@@ -525,6 +639,8 @@ test("what 1.3.0 kept goes on: nothing runs twice, what is new runs, and a rule 
   const app = await start({ now: NOW, store: of130(), exec: gh({ often, places: (args, app_, as) => places([], as) }), terminals: [terminal("web", "done")], ...two });
   assert.deepEqual([app.of("send"), app.of("notify")], [[], []]);
   for (const words of [/\[x\] Mine/, /\[x\] Rested/, /2 from people outside/, /deniz\/shop #12/, /Nobody said yes/]) assert.match(app.shows(), words);
+  // What has to be known for that was not kept then.
+  assert.doesNotMatch(app.shows(), /Try again/);
   fits(app);
   wishes.deniz.push(wish("new", 0, "can"));
   wishes.elif.push(wish("next", 0, "can"));

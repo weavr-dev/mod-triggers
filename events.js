@@ -28,7 +28,8 @@ export function eventsOf({ when: { kind, count } }, pr) {
   }
 }
 
-function isPlaceOf(rule, pr) {
+/** Whether a rule is about this repository, and about pull requests of this person. */
+export function isPlaceOf(rule, pr) {
   const whose = whoseOf(rule);
   return (rule.where.repositories?.includes(pr.repository) ?? true) && (whose === "both" || (whose === "mine") === pr.own);
 }

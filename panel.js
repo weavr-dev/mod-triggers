@@ -111,6 +111,7 @@ function happened(one, state, does) {
     ),
     small(one.name || words.kinds[one.kind], { cut: true }),
     one.steps.map((step) => stepLine(step, state)),
+    state.canTry(one) && ui.row(ui.button(words.log.again, () => does.again(one.id))),
   );
 }
 
