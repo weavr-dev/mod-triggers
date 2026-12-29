@@ -1,7 +1,7 @@
 // What GitHub is asked, how its answers are read, and the three lines for `gh` that change
 // something: a label on, a label off, failed checks once more. There is none that merges or
 // approves. No calls to Weavr here.
-import { isNumber, isOfGitHub, isPlace, whoseOf } from "./rules.js";
+import { isLabel, isNumber, isOfGitHub, isPlace, whoseOf } from "./rules.js";
 
 const MOST = 50;
 const PLACES = 100;
@@ -23,12 +23,12 @@ const FACTS = {
   requested: "timelineItems(last: 10, itemTypes: [REVIEW_REQUESTED_EVENT]) { nodes { ... on ReviewRequestedEvent { id createdAt requestedReviewer { __typename ... on User { login } } } } }",
   // Anybody can approve. Only those who may write count.
   approvals: "latestOpinionatedReviews(first: 20, writersOnly: true) { nodes { state submittedAt author { login } commit { oid } } }",
-  reviews: "reviews(last: 10, states: [CHANGES_REQUESTED, COMMENTED]) { nodes { id state submittedAt author { login } authorAssociation } }",
-  comment: "comments(last: 10) { nodes { id createdAt author { login } authorAssociation } }",
+  reviews: "reviews(last: 10, states: [CHANGES_REQUESTED, COMMENTED]) { nodes { id state submittedAt author { __typename login } authorAssociation } }",
+  comment: "comments(last: 10) { nodes { id createdAt author { __typename login } authorAssociation } }",
   checks: "statusCheckRollup { state }",
 };
 const NEEDS = { requested: ["requested"], approvals: ["approvals"], changes: ["reviews"], failed: ["checks"], passed: ["checks"], opened: [], merged: [], comment: ["comment", "reviews"] };
-const factsFor = (rules) => ["id number title url state createdAt mergedAt updatedAt headRefOid headRefName isCrossRepository authorAssociation author { login } repository { nameWithOwner viewerPermission } labels(first: 100) { nodes { name } }", ...new Set(rules.flatMap((rule) => NEEDS[rule.when.kind]).map((name) => FACTS[name]))].join(" ");
+const factsFor = (rules) => ["id number title url state createdAt mergedAt updatedAt headRefOid headRefName isCrossRepository authorAssociation author { __typename login } repository { nameWithOwner viewerPermission isPrivate } labels(first: 100) { nodes { name } }", ...new Set(rules.flatMap((rule) => NEEDS[rule.when.kind]).map((name) => FACTS[name]))].join(" ");
 
 /** One question for what these rules need; `null` if that is nothing. `known`: the repositories
  * that a rule for all of them means. */
@@ -54,7 +54,17 @@ export function question(rules, { known, now }) {
 export const needsPlaces = (rules) => rules.some((rule) => isOfGitHub(rule) && rule.where.repositories === null && whoseOf(rule) !== "mine" && rule.when.kind !== "requested");
 
 const KINDS = "[OWNER, COLLABORATOR, ORGANIZATION_MEMBER]";
-export const questionPlaces = () => `query { viewer { login repositories(first: ${PLACES}, isArchived: false, affiliations: ${KINDS}, ownerAffiliations: ${KINDS}, orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { nameWithOwner } } } }`;
+export const questionPlaces = () => `query { viewer { login repositories(first: ${PLACES}, isArchived: false, affiliations: ${KINDS}, ownerAffiliations: ${KINDS}, orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { nameWithOwner isPrivate } } } }`;
+/** So many repositories are asked for their labels, and so many labels each. */
+export const MOST_ASKED = 20;
+const LABELS = 100;
+export function questionLabels(names) {
+  const one = (full, i) => {
+    const [owner, name] = plain(isPlace(full), full).split("/");
+    return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { labels(first: ${LABELS}, orderBy: {field: NAME, direction: ASC}) { totalCount nodes { name color } } }`;
+  };
+  return `query { viewer { login } ${names.map(one).join(" ")} }`;
+}
 export const askLine = (query) => ["api", "graphql", "-f", `query=${query}`];
 
 /** Asks for one pull request again. The label is what its owner wrote: it goes beside the question. */
@@ -82,25 +92,30 @@ export const againLine = (run, repository) => ["run", "rerun", plain(isRun(run),
 // ---- answers ----
 
 const time = (text) => (text ? Date.parse(text) : null);
-const isOutside = (association) => !MEMBERS.includes(association);
+/** Whether who did this comes from outside. Into a private repository nobody gets who was not let in,
+ * and GitHub calls a member who hides that they are one a contributor. Only for people: an app can
+ * act there for anybody. */
+const isOutside = ({ authorAssociation, author }, isPrivate) => !MEMBERS.includes(authorAssociation) && !(isPrivate && author?.__typename === "User");
 
 function readPull(node, me) {
   const by = (one) => one?.author?.login ?? null;
+  // Where GitHub does not say so, anybody may read and write there.
+  const isPrivate = node.repository.isPrivate === true;
   // What one did oneself is no news, and an agent with this login must not wake itself.
   const others = (nodes) => (nodes ?? []).filter((one) => one && by(one) !== me);
-  const reviews = others(node.reviews?.nodes).map((one) => ({ id: one.id, at: time(one.submittedAt), isStranger: isOutside(one.authorAssociation), state: one.state }));
+  const reviews = others(node.reviews?.nodes).map((one) => ({ id: one.id, at: time(one.submittedAt), isStranger: isOutside(one, isPrivate), state: one.state }));
   const ofState = (state) => reviews.filter((one) => one.state === state).map(({ id, at, isStranger }) => ({ id, at, isStranger }));
   return {
     repository: node.repository.nameWithOwner, number: node.number, title: node.title, address: node.url, own: by(node) === me,
     write: WRITERS.includes(node.repository.viewerPermission),
-    isStranger: node.isCrossRepository !== false || by(node) === null || isOutside(node.authorAssociation),
+    isStranger: node.isCrossRepository !== false || by(node) === null || isOutside(node, isPrivate),
     state: node.state.toLowerCase(), created: time(node.createdAt), updated: time(node.updatedAt), merged: time(node.mergedAt), oid: node.headRefOid, branch: node.headRefName,
     labels: node.labels.nodes.map((one) => one.name.toLowerCase()), checks: node.statusCheckRollup?.state ?? null,
     requests: (node.timelineItems?.nodes ?? []).filter((one) => one?.requestedReviewer?.login === me).map((one) => ({ id: one.id, at: time(one.createdAt) })),
     // For another commit than the one that is there now, nobody has approved what is in it.
     approvals: (node.latestOpinionatedReviews?.nodes ?? []).filter((one) => one?.state === "APPROVED" && one.commit?.oid === node.headRefOid).map((one) => time(one.submittedAt)).sort((a, b) => a - b),
     wishes: ofState("CHANGES_REQUESTED"),
-    comments: [...others(node.comments?.nodes).map((one) => ({ id: one.id, at: time(one.createdAt), isStranger: isOutside(one.authorAssociation) })), ...ofState("COMMENTED")],
+    comments: [...others(node.comments?.nodes).map((one) => ({ id: one.id, at: time(one.createdAt), isStranger: isOutside(one, isPrivate) })), ...ofState("COMMENTED")],
   };
 }
 const isGood = (node) => isNumber(node?.number) && isPlace(node.repository?.nameWithOwner) && isCommit(node.headRefOid);
@@ -112,7 +127,30 @@ export function read({ data }) {
   return { me, prs: [...all.values()] };
 }
 
-export const readPlaces = ({ data }) => ({ me: data.viewer.login, places: (data.viewer.repositories?.nodes ?? []).map((one) => one?.nameWithOwner).filter(isPlace) });
+export const readPlaces = ({ data }) => (data.viewer.repositories?.nodes ?? []).filter((one) => isPlace(one?.nameWithOwner)).map((one) => ({ name: one.nameWithOwner, isPrivate: one.isPrivate === true }));
+
+/** Of each repository the `list` of its labels, and whether that `isAll` of them. GitHub writes a
+ * colour without the sign that the app wants; what is no colour is left out. */
+export function readLabels({ data }, names) {
+  const of = ({ name, color }) => ({ name, ...(/^[0-9a-f]{6}$/i.test(color) && { colour: `#${color}` }) });
+  return names.map((name, i) => {
+    const { nodes = [], totalCount = 0 } = data[`r${i}`]?.labels ?? {};
+    return [name, { list: nodes.filter((one) => isLabel(one?.name)).map(of), isAll: totalCount <= nodes.length }];
+  });
+}
+
+/** The labels of several repositories, once by name in any case. Of more than `most` it is those
+ * that most of the repositories have. */
+export function together(lists, most) {
+  const all = new Map();
+  for (const label of lists.flat()) {
+    const key = label.name.toLowerCase();
+    all.set(key, { label: all.get(key)?.label ?? label, n: (all.get(key)?.n ?? 0) + 1 });
+  }
+  const byName = (a, b) => (a.label.name.toLowerCase() < b.label.name.toLowerCase() ? -1 : 1);
+  const some = [...all.values()].sort((a, b) => b.n - a.n || byName(a, b)).slice(0, most).sort(byName);
+  return { list: some.map((one) => one.label), isAll: some.length === all.size };
+}
 
 const FAILED = ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE"];
 

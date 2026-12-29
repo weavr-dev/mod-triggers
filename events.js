@@ -28,7 +28,8 @@ export function eventsOf({ when: { kind, count } }, pr) {
   }
 }
 
-function isPlaceOf(rule, pr) {
+/** Whether a rule is about this repository, and about pull requests of this person. */
+export function isPlaceOf(rule, pr) {
   const whose = whoseOf(rule);
   return (rule.where.repositories?.includes(pr.repository) ?? true) && (whose === "both" || (whose === "mine") === pr.own);
 }
@@ -49,13 +50,14 @@ const tidy = (seen, now) => Object.fromEntries(Object.entries(seen).filter(([, a
 /**
  * What runs now. `memory` has for each rule what it has seen; a rule without one was made or turned
  * on just now, and what is there now is where it starts from. `caused`: the commits whose checks a
- * rule started again. `all`: the rules whose memory stays.
+ * rule started again. `all`: the rules whose memory stays. `out`: what runs not, because somebody
+ * from outside is behind it, and `left` how much that is.
  */
 export function look({ rules, prs, memory, now, caused, all = rules.map((rule) => rule.id) }) {
   const next = Object.fromEntries(Object.entries(memory).filter(([id]) => all.includes(id)));
   // Not to the millisecond, so that a look at which nothing happened changes nothing in it.
   const hour = Math.floor(now / HOUR) * HOUR;
-  const [runs, left] = [[], {}];
+  const [runs, out, left] = [[], [], {}];
   for (const rule of rules) {
     const before = memory[rule.id];
     const seen = tidy(Object.fromEntries(Object.entries(before ?? {}).filter(([key]) => !key.startsWith("still "))), now);
@@ -72,13 +74,16 @@ export function look({ rules, prs, memory, now, caused, all = rules.map((rule) =
         seen[key] = hour;
         if (!isNew || !hasLabels(rule, pr) || (event.at !== null && !isInTime(rule, event.at, now))) continue;
         if (["failed", "passed"].includes(rule.when.kind) && checksOf(pr) in caused) continue;
-        if (isLeftOut(rule, event)) left[rule.id] = (left[rule.id] ?? 0) + 1;
-        else runs.push({ rule, pr, event });
+        if (!isLeftOut(rule, event)) runs.push({ rule, pr, event });
+        else {
+          out.push({ rule, pr, event });
+          left[rule.id] = (left[rule.id] ?? 0) + 1;
+        }
       }
     }
     next[rule.id] = seen;
   }
-  return { runs, left, memory: next };
+  return { runs, out, left, memory: next };
 }
 
 export const recent = (times, now) => times.filter((at) => at > now - HOUR);

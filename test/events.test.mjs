@@ -141,6 +141,17 @@ test("people from outside are left out of what does more than tell, and counted"
   assert.deepEqual(run({ then: [{ kind: "add", label: "x" }] }), [0, 1]);
   assert.deepEqual(run({}), [1, 0]);
   assert.deepEqual(run({ then: send, where: { strangers: true } }), [1, 0]);
+  const of = rule("changes", { then: send });
+  const first = looks(of, known(of), prs);
+  assert.deepEqual(first.out.map(({ rule: one, pr, event }) => [one.id, pr.number, event.key]), [[of.id, 12, "changes a"]]);
+  assert.deepEqual(looks(of, first.memory, prs).out, []);
+});
+
+test("a fork stays from outside in a private repository, also where a person of the team comments on it", () => {
+  const then = [{ kind: "send", workspace: null, text: "Look" }];
+  const of = rule("changes", { then });
+  const run = (more) => ran(looks(of, known(of), [one({ isPrivate: true, by: "can", wishes: [wish("a", 1, "elif", "CONTRIBUTOR")], ...more })])).length;
+  assert.deepEqual([run({ authorAssociation: "CONTRIBUTOR" }), run({ isCrossRepository: true })], [1, 0]);
 });
 
 test("on one's own it is whoever wrote the comment or the review", () => {

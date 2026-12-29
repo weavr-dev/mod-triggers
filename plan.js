@@ -1,5 +1,6 @@
 // What a rule would do for one event, step by step, without doing it. Trying a rule shows this, and
 // running it does this. No calls to Weavr here.
+import { isSameLogin } from "./account.js";
 import { eventsOf, hasLabels, isLeftOut } from "./events.js";
 import { fill, isEither, isTooLong } from "./rules.js";
 
@@ -63,7 +64,7 @@ export function plan({ then }, what, context) {
  * rule has done already; a label it goes by can have been one of them. `isAgain`: a rule started
  * the checks of this commit again, so they have not failed any more. */
 export function notNow(rule, { pr: was, event }, { me, pr }, { done = [], isAgain = false } = {}) {
-  if (me !== rule.login) return "login";
+  if (!isSameLogin(me, rule.login)) return "login";
   if (!pr) return "gone";
   const isSame = ["failed", "passed"].includes(rule.when.kind) && pr.state === was.state && pr.oid === was.oid;
   const still = eventsOf(rule, pr).find((one) => one.key === event.key) ?? (isAgain && isSame ? { ...event, isStranger: event.isStranger || pr.isStranger } : null);

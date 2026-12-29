@@ -1,27 +1,31 @@
 // The mod as it runs, with a stand-in for the app and one for `gh`: nothing here reaches GitHub.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { WORDS } from "../words.js";
 import { start } from "./stand-in.mjs";
-import { NOW, ago, answer, approval, before, check, comment, oid, places, pull, rule, stranger, wish } from "./shop.mjs";
+import { NOW, ago, answer, approval, before, check, comment, labels, oid, places, pull, rule, stranger, wish } from "./shop.mjs";
 
 const ok = (out = "") => ({ code: 0, out: typeof out === "string" ? out : JSON.stringify(out), err: "" });
 const fail = (err, code = 1) => ({ code, out: "", err });
 const query = (args) => args.find((one) => one.startsWith("query="))?.slice(6) ?? "";
-const kind = (args) => (args[0] === "config" ? "login" : query(args).startsWith("mutation") || args[0] === "run" ? "change" : query(args).includes("pullRequest(number:") ? "before" : query(args).includes("repositories(") ? "places" : "often");
+const LABELS = { "deniz/shop": [["ready", "0e8a16"], ["CI:full", "D73A4A"], ["odd", "none"]], "elif/till": [["Ready", "ffffff"], ["till only", "c5def5"]] };
+const kind = (args) => (args[0] === "config" ? "login" : query(args).startsWith("mutation") || args[0] === "run" ? "change" : query(args).includes("pullRequest(number:") ? "before" : query(args).includes("r0: repository(") ? "labels" : query(args).includes("repositories(") ? "places" : "often");
 
 /** `gh` of deniz. `what`: the answers by the kind of question, as values or functions of the app. */
-const gh = (what) => (args, app) => {
-  const all = { login: ok("deniz\n"), often: answer(), places: places(["deniz/shop", "elif/till"]), change: ok("{}"), ...what };
-  const got = typeof all[kind(args)] === "function" ? all[kind(args)](args, app) : all[kind(args)];
+const gh = (what) => (args, app, as) => {
+  const all = { login: ok(`${app.accounts.active}\n`), often: answer(), places: places(["deniz/shop", "elif/till"]), labels: (args_, app_, as_) => labels(query(args_), LABELS, as_), change: ok("{}"), ...what };
+  const got = typeof all[kind(args)] === "function" ? all[kind(args)](args, app, as) : all[kind(args)];
   return got?.data ? ok(got) : got;
 };
 const open = (rules, what = {}, { store = {}, ...more } = {}) => start({ now: NOW, exec: gh(what), store: { rules, login: "deniz", mind: { seen: Object.fromEntries(rules.map((one) => [one.id, {}])) }, ...store }, ...more });
 const asked = (app, what) => app.of("gh").filter((args) => kind(args) === what);
+const choiceBy = (app, word) => app.parts("choice").find((one) => one.id.startsWith(word));
 const changes = (app) => asked(app, "change");
 const fits = (app, width = 260) => { app.shows(); assert.ok(app.least <= width, `it needs ${app.least}`); };
 const terminal = (id, state, more) => ({ id, name: id, workspace: "shop", agent: "Demo Agent", about: "", state, since: NOW, started: NOW, shared: false, current: false, ...more });
 const send = (text = "Look at {address}") => ({ kind: "send", workspace: null, text });
 const label = [{ kind: "add", label: "CI:full" }];
+const wishedNow = () => { const node = pull(12, { wishes: [wish("w")] }); return { often: answer({ mine: [node] }), before: before(node) }; };
 const twice = [approval("elif", 5), approval("can", 3)];
 
 // ---- how it looks ----
@@ -36,12 +40,34 @@ test("without a rule: what one can begin with, and nobody is asked anything", as
 
 test("nobody is logged in, gh is missing, no answer: said, and the rules stay", async () => {
   const rules = [rule("failed", { name: "Red", where: { whose: "mine" } })];
-  for (const [often, words] of [[fail("To get started with GitHub CLI, please run:  gh auth login"), /`gh` is not logged in/], [() => { throw new Error("the program `gh` was not found"); }, /`gh` is missing/], [fail("HTTP 502: something\nmore"), /GitHub did not answer: HTTP 502: something/], [fail("API rate limit exceeded"), /asked too often/]]) {
+  for (const [often, words] of [[fail("To get started with GitHub CLI, please run:  gh auth login"), /`gh` is not logged in/], [fail("HTTP 502: something\nmore"), /GitHub did not answer: HTTP 502: something/], [fail("API rate limit exceeded"), /asked too often/]]) {
     const app = await open(rules, { often });
     assert.match(app.shows(), words);
     assert.match(app.shows(), /\[x\] Red/);
     fits(app);
   }
+});
+
+test("`gh` is missing, or did not say its logins: said, and asked again later", async () => {
+  for (const [accounts, words] of [[new Error("the program `gh` was not found"), /`gh` is missing/], [{ logins: [], active: null }, /Rests: `gh` is not logged in as @deniz/]]) {
+    const app = await open([rule("failed", { name: "Red", where: { whose: "mine" } })], {}, { accounts });
+    assert.match(app.shows(), words);
+    assert.match(app.shows(), /\[x\] Red/);
+    fits(app);
+    app.accounts = { logins: ["deniz"], active: "deniz" };
+    await app.pass(310000);
+    assert.doesNotMatch(app.shows(), words);
+    assert.ok(asked(app, "often").length > 0);
+  }
+});
+
+test("while the logins cannot be had they are asked for seldom, however often a rule was turned on", async () => {
+  const app = await open([rule("failed", { name: "Red" })], {}, { accounts: new Error("`gh` did not say which logins it has") });
+  for (let i = 0; i < 6; i += 1) app.press("Red");
+  await app.settle();
+  const n = app.of("logins").length;
+  await app.pass(3600000);
+  assert.ok(app.of("logins").length - n <= 12, String(app.of("logins").length - n));
 });
 
 test("nothing is up: calm, and asked seldom", async () => {
@@ -79,7 +105,6 @@ test("thirty rules and sixty pull requests fit into a narrow panel", async () =>
 });
 
 test("both languages say everything", async () => {
-  const { WORDS } = await import("../words.js");
   const shape = (value) => (typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, shape(inner)])) : typeof value);
   assert.deepEqual(shape(WORDS.tr), shape(WORDS.en));
   const app = await open([rule("failed", { then: [send()] })], {}, { language: "tr" });
@@ -149,7 +174,7 @@ test("checks are not started again when it cannot be kept that a rule did it", a
 
 test("nothing is changed when the login, the commit or the approvals are others by then", async () => {
   const node = pull(12, { approvals: twice });
-  for (const [now, words] of [[before(node, { login: "elif" }), /uses another account/], [before(pull(12, { approvals: twice, headRefOid: oid(2) })), /not so any more/], [before(pull(12, { approvals: twice.slice(1) })), /not so any more/], [before(node, { label: null }), /no such label/], [fail("HTTP 502"), /Nothing was done/]]) {
+  for (const [now, words] of [[before(node, { login: "elif" }), /not logged in as this rule's account/], [before(pull(12, { approvals: twice, headRefOid: oid(2) })), /not so any more/], [before(pull(12, { approvals: twice.slice(1) })), /not so any more/], [before(node, { label: null }), /no such label/], [fail("HTTP 502"), /Nothing was done/]]) {
     const app = await open([rule("approvals", { then: label })], { often: answer({ mine: [node] }), before: now });
     assert.deepEqual(changes(app), [], String(words));
     assert.match(app.shows(), words);
@@ -192,6 +217,46 @@ test("somebody from outside: left out, counted, and only a ticked rule takes the
   assert.deepEqual(app.of("send"), []);
   assert.match(app.shows(), /1 from people outside the repository left out/);
   assert.equal((await run({ strangers: true })).of("send").length, 1);
+});
+
+test("what is left out is said once: one notice, and an entry each with the reason", async () => {
+  const nodes = [12, 13].map((n) => pull(n, { ...stranger, wishes: [wish(`w${n}`)] }));
+  let now = nodes;
+  const app = await open([rule("changes", { name: "Red", then: [send()] })], { often: () => answer({ theirs: now }) }, { terminals: [terminal("api", "done")] });
+  await app.pass(20000);
+  assert.deepEqual([app.of("send"), app.of("notify")], [[], [["Left out, from outside: deniz/shop #12, deniz/shop #13", "Red"]]]);
+  assert.deepEqual(app.store.get("log").map((one) => [one.what, one.steps.map((step) => step.why)]).sort(), [["deniz/shop #12", ["stranger"]], ["deniz/shop #13", ["stranger"]]]);
+  assert.match(app.shows(), /deniz\/shop #12/);
+  assert.match(app.shows(), /Give the agent a line · Somebody from outside the repository\. This rule leaves them out/);
+  await app.pass(120000);
+  assert.deepEqual([app.of("notify").length, app.store.get("log").length], [1, 2]);
+  // Nor after a restart, but the next one is said.
+  now = [...nodes, pull(14, { ...stranger, wishes: [wish("w14", 0)] })];
+  const next = await start({ now: NOW + 150000, store: Object.fromEntries(app.store), exec: gh({ often: () => answer({ theirs: now }) }) });
+  assert.deepEqual([next.of("notify").map(([title]) => title), next.store.get("log").length], [["Left out, from outside: deniz/shop #14"], 3]);
+});
+
+test("a rule that only tells leaves nobody out, and says nothing of it", async () => {
+  const app = await open([rule("changes")], { often: answer({ theirs: [pull(12, { ...stranger, wishes: [wish("w")] })] }) });
+  assert.deepEqual(app.of("notify").map(([title]) => title), ["Changes wanted: deniz/shop #12"]);
+});
+
+test("many at once from outside: ten entries, one notice that says how many there are", async () => {
+  const theirs = Array.from({ length: 30 }, (_, i) => pull(i + 1, { ...stranger, wishes: [wish(`w${i}`)] }));
+  const app = await open([rule("changes", { then: [send()] })], { often: answer({ theirs }) });
+  await app.pass(20000);
+  assert.equal(app.store.get("log").length, 10);
+  assert.deepEqual(app.of("notify").map(([title]) => title), ["Left out, from outside: deniz/shop #1, deniz/shop #2, deniz/shop #3, +27 more"]);
+  assert.match(app.shows(), /30 from people outside the repository left out/);
+});
+
+test("checks of somebody from outside that failed long ago are not told of", async () => {
+  const run = async (minutes) => {
+    const node = pull(12, { ...stranger, checks: "FAILURE", runs: [check("test", "FAILURE", minutes)] });
+    const app = await open([rule("failed", { since: NOW - 6000000, then: [send()] })], { often: answer({ theirs: [node] }), before: before(node) });
+    return [app.of("notify").length, (app.store.get("log") ?? []).length];
+  };
+  assert.deepEqual([await run(5), await run(90)], [[1, 1], [0, 0]]);
 });
 
 test("a branch with an unplain name: the whole rule does not run and says why", async () => {
@@ -301,22 +366,447 @@ test("many changes at once do not ask too much at once", async () => {
 
 // ---- whose ----
 
-test("another login: its rules rest and say so, and nothing of the first is asked or done", async () => {
-  const node = pull(12, { approvals: twice });
-  const app = await open([rule("approvals", { name: "Full", then: label })], { login: ok("elif\n"), often: answer({ login: "elif", mine: [node] }), before: before(node, { login: "elif" }) });
-  assert.deepEqual(changes(app), []);
-  assert.match(app.shows(), /Rests: made for @deniz, and `gh` uses @elif now/);
-  assert.match(app.shows(), /@elif/);
+const two = { accounts: { logins: ["deniz", "elif"], active: "deniz" } };
+const byLogin = (of) => (args, app, as) => of[as];
+const askedAs = (app, as) => app.as.filter(([first, login]) => first === "api" && login === as).length;
+
+test("rules of two logins work side by side, each with its own answers and none with the other's", async () => {
+  const [mine, theirs] = [pull(12, { wishes: [wish("w", 1, "can")] }), pull(21, { by: "elif", repository: "elif/till", wishes: [wish("v", 1, "can")] })];
+  const app = await open([rule("changes", { name: "Of deniz" }), rule("changes", { name: "Of elif", login: "elif" })], { often: byLogin({ deniz: answer({ mine: [mine] }), elif: answer({ login: "elif", mine: [theirs] }) }), places: byLogin({ deniz: places(["deniz/shop"]), elif: places(["elif/till"], "elif") }) }, two);
+  await app.pass(9000);
+  assert.deepEqual(app.store.get("log").map((one) => [one.name, one.what]).sort(), [["Of deniz", "deniz/shop #12"], ["Of elif", "elif/till #21"]]);
+  const said = (as) => app.calls.filter(([first]) => first === "gh").map((call, i) => [call, app.as[i][1]]).filter(([, login]) => login === as).map(([call]) => call.join(" ")).join("\n");
+  assert.match(said("deniz"), /repo:deniz\/shop/);
+  assert.match(said("elif"), /repo:elif\/till/);
+  assert.doesNotMatch(said("deniz"), /elif\/till/);
+  assert.doesNotMatch(said("elif"), /deniz\/shop/);
+  // Each card says for whom it works.
+  assert.match(app.shows(), /Of deniz[^]*@deniz[^]*Of elif[^]*@elif/);
   fits(app);
 });
 
-test("the login changes while a rule is at work: the next step is not done", async () => {
+test("one question for each login and look, and which logins there are is asked once", async () => {
+  const app = await open([rule("failed", { where: { whose: "mine" } }), rule("changes", { where: { whose: "mine" } }), rule("failed", { login: "elif", where: { whose: "mine" } })], { often: (args, app_, as) => answer({ login: as, mine: [pull(12, { by: as })] }) }, two);
+  await app.pass(61000);
+  assert.deepEqual([askedAs(app, "deniz"), askedAs(app, "elif"), app.of("logins").length], [3, 3, 1]);
+  await app.pass(3600000);
+  assert.equal(app.of("logins").length, 1);
+});
+
+test("whatever is asked or changed goes as the login of the rule, also when `gh` uses another one", async () => {
+  const node = pull(12, { by: "elif", approvals: [approval("deniz", 5), approval("can", 3)] });
+  const app = await open([rule("approvals", { login: "Elif", then: [...label, { kind: "tell" }] })], { often: answer({ login: "elif", mine: [node] }), places: places(["deniz/shop"], "elif"), before: before(node, { login: "elif" }) }, two);
+  assert.equal(changes(app).length, 1);
+  assert.match(app.shows(), /Add a label · done/);
+  await app.pass(31000);
+  assert.deepEqual([...new Set(app.as.map((one) => one.join(" ")))].sort(), ["api elif", "config "]);
+});
+
+test("`gh` uses another login by itself: that changes nothing for the rules of the first", async () => {
+  const wishes = [wish("a")];
+  const app = await open([rule("changes")], { often: () => answer({ mine: [pull(12, { wishes: [...wishes] })] }) }, two);
+  app.accounts = { ...two.accounts, active: "elif" };
+  wishes.push(wish("b", 0));
+  await app.pass(65000);
+  assert.deepEqual([app.of("notify").length, askedAs(app, "elif")], [2, 0]);
+  assert.doesNotMatch(app.shows(), /Rests/);
+});
+
+test("an answer of another viewer than the rule's login is not believed, and the others go on", async () => {
+  const [mine, theirs] = [pull(12, { wishes: [wish("w")] }), pull(21, { wishes: [wish("v")] })];
+  const app = await open([rule("changes", { login: "elif" }), rule("changes")], { often: byLogin({ deniz: answer({ mine: [mine] }), elif: answer({ login: "deniz", mine: [theirs] }) }), places: (args, app_, as) => places([], as) }, two);
+  assert.deepEqual(app.of("notify").map(([title]) => title), ["Changes wanted: deniz/shop #12"]);
+  assert.match(app.shows(), /@elif: `gh` is not logged in/);
+  assert.doesNotMatch(app.shows(), /@deniz: `gh`/);
+});
+
+test("right before a change an answer of another viewer stops it", async () => {
   const node = pull(12, { approvals: twice });
   const [mine, theirs] = [before(node), before(node, { login: "elif" })];
   let n = 0;
   const app = await open([rule("approvals", { then: [...label, { kind: "add", label: "ready" }] })], { often: answer({ mine: [node] }), before: () => ((n += 1) === 1 ? mine : theirs) });
   assert.equal(changes(app).length, 1);
-  assert.match(app.shows(), /uses another account/);
+  assert.match(app.shows(), /not logged in as this rule's account/);
+});
+
+test("`gh` has lost a login: its rules rest and say so, the others go on, and they wake when it is back", async () => {
+  const wishes = { deniz: [], elif: [] };
+  const often = (args, app, as) => answer({ login: as, mine: [pull(12, { by: as, wishes: [...wishes[as]] })] });
+  const app = await open([rule("changes", { name: "Of elif", login: "elif" }), rule("changes", { name: "Of deniz" })], { often, places: (args, app_, as) => places(["deniz/shop"], as) }, { accounts: { logins: ["deniz"], active: "deniz" } });
+  assert.match(app.shows(), /Rests: `gh` is not logged in as @elif/);
+  fits(app);
+  wishes.deniz.push(wish("w", 0, "can"));
+  await app.pass(31000);
+  assert.deepEqual([app.of("notify").length, askedAs(app, "elif")], [1, 0]);
+  app.accounts = { logins: ["deniz", "elif"], active: "elif" };
+  await app.pass(31000);
+  assert.doesNotMatch(app.shows(), /Rests/);
+  assert.ok(askedAs(app, "elif") > 0);
+  wishes.elif.push(wish("v", -1.2, "can"));
+  await app.pass(31000);
+  assert.equal(app.of("notify").length, 2);
+});
+
+test("a login is gone while its rules are at work: nothing of it stays, and it is not asked for again and again", async () => {
+  const app = await open([rule("failed", { login: "elif", where: { whose: "mine" } }), rule("failed", { where: { whose: "mine" } })], { often: (args, app_, as) => answer({ login: as, mine: [pull(12, { by: as })] }) }, two);
+  app.accounts = { logins: ["deniz"], active: "deniz" };
+  await app.pass(3600000);
+  assert.match(app.shows(), /Rests: `gh` is not logged in as @elif/);
+  assert.ok(app.of("logins").length <= 8, String(app.of("logins").length));
+  assert.ok(askedAs(app, "deniz") > 100);
+});
+
+test("a login that was gone and is back begins without what was known of it", async () => {
+  const app = await open([rule("failed", { login: "elif" }), rule("failed")], { often: (args, app_, as) => answer({ login: as, mine: [pull(12, { by: as })] }), places: (args, app_, as) => places([`${as}/shop`], as) }, two);
+  assert.equal(asked(app, "places").length, 2);
+  app.accounts = { logins: ["deniz"], active: null };
+  await app.pass(31000);
+  app.accounts = { logins: ["deniz", "elif"], active: "elif" };
+  await app.pass(31000);
+  assert.equal(asked(app, "places").length, 3);
+});
+
+test("two logins never wait for each other, also after one of them was gone", async () => {
+  let isSlow = false;
+  const often = (args, app_, as) => (as === "elif" && isSlow ? new Promise(() => {}) : answer({ login: as, mine: [pull(12, { by: as })] }));
+  const app = await open([rule("failed", { login: "deniz", where: { whose: "mine" } }), rule("failed", { login: "elif", where: { whose: "mine" } })], { often }, two);
+  app.accounts = { logins: ["elif"], active: "elif" };
+  await app.pass(31000);
+  app.accounts = { logins: ["deniz", "elif"], active: "deniz" };
+  await app.pass(31000);
+  isSlow = true;
+  await app.pass(31000);
+  const n = askedAs(app, "deniz");
+  await app.pass(61000);
+  assert.equal(askedAs(app, "deniz"), n + 2);
+});
+
+test("a login that gets no answer, or was asked too often, stops no other", async () => {
+  for (const [often, words] of [[() => new Promise(() => {}), null], [fail("API rate limit exceeded"), /@elif: GitHub was asked too often/]]) {
+    const app = await open([rule("failed", { login: "elif", where: { whose: "mine" } }), rule("failed", { where: { whose: "mine" } })], { often: (args, app_, as) => (as === "elif" ? (typeof often === "function" ? often() : often) : answer({ mine: [pull(12)] })) }, two);
+    await app.pass(61000);
+    assert.deepEqual([askedAs(app, "deniz"), askedAs(app, "elif")], [3, 1]);
+    if (words) assert.match(app.shows(), words);
+    assert.doesNotMatch(app.shows(), /@deniz: /);
+    fits(app);
+  }
+});
+
+test("many logins do not ask too much at once", async () => {
+  const logins = Array.from({ length: 12 }, (_, i) => `d${i}`);
+  const app = await open(logins.map((login) => rule("failed", { login, where: { whose: "mine" } })), { often: (args, app_, as) => new Promise((done) => setImmediate(() => done(ok(answer({ login: as }))))) }, { accounts: { logins, active: "d0" } });
+  await app.settle();
+  await app.settle();
+  assert.deepEqual(logins.map((login) => askedAs(app, login)), logins.map(() => 1));
+  assert.doesNotMatch(app.shows(), /at once/);
+});
+
+test("the same event for rules of two logins is one of each", async () => {
+  const node = pull(12, { by: "can", wishes: [wish("w", 1, "ada")] });
+  const app = await open([rule("changes", { name: "A" }), rule("changes", { name: "B", login: "elif" })], { often: (args, app_, as) => answer({ login: as, theirs: [node] }), places: (args, app_, as) => places(["deniz/shop"], as) }, two);
+  assert.deepEqual(app.store.get("log").map((one) => one.name).sort(), ["A", "B"]);
+});
+
+test("a new rule is for the account that Weavr uses if `gh` has it, else for the active one, and one can choose", async () => {
+  const make = async (more) => {
+    const app = await open([], { places: (args, app_, as) => places([`${as}/shop`], as), often: (args, app_, as) => answer({ login: as }) }, more);
+    await app.press("New rule").catch(() => {});
+    await app.press("Empty rule");
+    await app.choose("add", "tell");
+    return app;
+  };
+  const account = (app) => app.parts("choice").find((one) => one.id === "account");
+  const logins = ["deniz", "elif"];
+  assert.equal(account(await make({ ...two, login: "Elif" })).value, "elif");
+  assert.equal(account(await make({ accounts: { logins, active: "elif" }, login: "can" })).value, "elif");
+  assert.equal(account(await make({ ...two, login: null })).value, "deniz");
+  const one = await make({ login: "can" });
+  assert.equal(account(one), undefined);
+  await one.press("Save and turn on");
+  assert.equal(one.store.get("rules")[0].login, "deniz");
+  const app = await make(two);
+  fits(app);
+  assert.deepEqual(account(app).choices.map((choice) => choice.id), logins);
+  await app.choose("account", "elif");
+  await app.press("Save and turn on");
+  assert.equal(app.store.get("rules")[0].login, "elif");
+  assert.ok(askedAs(app, "elif") > 0);
+});
+
+test("the form of a rule whose login is gone still names it, and offers the others", async () => {
+  const app = await open([rule("failed", { login: "can", name: "Red" })]);
+  await app.press("Change");
+  const account = app.parts("choice").find((one) => one.id === "account");
+  assert.deepEqual([account.value, account.choices.map((one) => one.id)], ["can", ["can", "deniz"]]);
+  fits(app);
+  await app.press("Save and turn on");
+  assert.equal(app.store.get("rules")[0].login, "can");
+});
+
+// ---- trying again ----
+
+const canPress = (app, name) => app.shows().includes(`[${name}]`);
+const busy = () => { throw new Error("the agent was not free in time"); };
+
+test("the agent was not free: one press does what was not done, and what was done is not done twice", async () => {
+  const node = pull(12, { approvals: twice });
+  let isFree = false;
+  const app = await open([rule("approvals", { then: [...label, send(), { kind: "tell" }] })], { often: answer({ mine: [node] }), before: before(node) }, { terminals: [terminal("api", "done")], send: () => isFree || busy() });
+  assert.deepEqual(steps(app)[0].map((step) => step.did ?? step.why ?? null), ["done", "notFree", null]);
+  assert.ok(canPress(app, "Try again"));
+  fits(app);
+  isFree = true;
+  const before_ = asked(app, "before").length;
+  await app.press("Try again");
+  assert.deepEqual([changes(app).length, app.of("send").length], [1, 2]);
+  assert.ok(asked(app, "before").length > before_, "GitHub is asked again right before");
+  assert.deepEqual(steps(app), [[{ kind: "add", did: "done" }, { kind: "send", did: "done" }, { kind: "tell", did: "done" }]]);
+  assert.ok(!canPress(app, "Try again"));
+});
+
+test("still not free: it can be tried once more, and each press does it once", async () => {
+  let say = null;
+  const app = await open([rule("changes", { then: [send()] })], wishedNow(), { terminals: [terminal("api", "done")], send: (id, line, now) => (now.of("send").length === 1 ? busy() : new Promise((_, no) => { say = no; })) });
+  await app.press("Try again");
+  assert.ok(!canPress(app, "Try again"), "while it waits there is nothing to press");
+  say(new Error("the agent was not free in time"));
+  await app.settle();
+  assert.ok(canPress(app, "Try again"));
+  assert.equal(app.of("send").length, 2);
+  assert.equal(app.store.get("log").length, 1);
+});
+
+test("the button is there after a restart, and what was done stays done", async () => {
+  const node = pull(12, { approvals: twice });
+  const github = { often: answer({ mine: [node] }), before: before(node) };
+  const app = await open([rule("approvals", { then: [...label, send()] })], github, { terminals: [terminal("api", "done")], send: busy });
+  const next = await start({ now: NOW + 3 * 3600000, store: Object.fromEntries(app.store), exec: gh(github), terminals: [terminal("api", "done")] });
+  assert.deepEqual([changes(next), next.of("send")], [[], []]);
+  await next.press("Try again");
+  assert.deepEqual([changes(next), next.of("send").length], [[], 1]);
+});
+
+test("closed in the middle of trying again: nobody knows, so there is no button", async () => {
+  const app = await open([rule("changes", { then: [send()] })], wishedNow(), { terminals: [terminal("api", "done")], send: (id, line, now) => (now.of("send").length === 1 ? busy() : new Promise(() => {})) });
+  await app.press("Try again");
+  const next = await start({ now: NOW + 5000, store: Object.fromEntries(app.store), exec: gh(wishedNow()), terminals: [terminal("api", "done")] });
+  assert.match(next.shows(), /not certain/);
+  assert.ok(!canPress(next, "Try again"));
+});
+
+test("while GitHub is asked again nobody can press twice, and closed then it is not certain", async () => {
+  let isAsking = false;
+  const node = pull(12, { wishes: [wish("w")] });
+  const app = await open([rule("changes", { then: [send()] })], { ...wishedNow(), before: () => { isAsking = true; return new Promise(() => {}); } }, { terminals: [terminal("api", "done")], send: busy });
+  await app.press("Try again");
+  assert.ok(isAsking);
+  assert.ok(!canPress(app, "Try again"));
+  const next = await start({ now: NOW + 5000, store: Object.fromEntries(app.store), exec: gh({ often: answer({ mine: [node] }) }) });
+  assert.ok(!canPress(next, "Try again"));
+  assert.match(next.shows(), /not certain/);
+});
+
+test("a pull request that is over by then is not run, nor one of others or with other labels", async () => {
+  const of = { by: "can", wishes: [wish("w")], labels: ["ready"] };
+  for (const [more, words] of [[{ state: "MERGED", mergedAt: ago(0) }, /not so any more/], [{ state: "CLOSED" }, /not so any more/], [{ labels: [] }, /labels are others/], [{ ...stranger }, /from outside/], [{}, null]]) {
+    const app = await open([rule("changes", { where: { with: "ready" }, then: [send()] })], { often: answer({ theirs: [pull(12, of)] }), before: before(pull(12, { ...of, ...more })) }, { terminals: [terminal("api", "done")], send: busy });
+    await app.press("Try again");
+    assert.equal(app.of("send").length, words ? 1 : 2);
+    if (words) assert.match(app.shows(), words);
+  }
+});
+
+test("no button: a no, what is not certain, a rule that is off, gone or paused, and a rule for other repositories runs nothing", async () => {
+  for (const said of ["the person said no", "nobody knows whether the agent was started"]) {
+    const app = await open([rule("changes", { then: [send()] })], wishedNow(), { terminals: [terminal("api", "done")], send: () => { throw new Error(said); } });
+    assert.ok(!canPress(app, "Try again"), said);
+  }
+  const app = await open([rule("changes", { id: "r", name: "Red", then: [send()] })], wishedNow(), { terminals: [terminal("api", "done")], send: busy });
+  await app.press("Red");
+  assert.ok(!canPress(app, "Try again"));
+  await app.press("Red");
+  await app.press("Pause all");
+  assert.ok(!canPress(app, "Try again"));
+  await app.press("Go on");
+  assert.ok(canPress(app, "Try again"));
+  const moved = await start({ now: NOW, store: { ...Object.fromEntries(app.store), rules: [{ ...app.store.get("rules")[0], where: { ...app.store.get("rules")[0].where, repositories: ["elif/till"] } }] }, exec: gh(wishedNow()), terminals: [terminal("api", "done")] });
+  await moved.press("Try again");
+  assert.deepEqual(moved.of("send"), []);
+  const gone = await start({ now: NOW, store: { ...Object.fromEntries(app.store), rules: [] }, exec: gh(wishedNow()) });
+  assert.doesNotMatch(gone.shows(), /Try again/);
+});
+
+test("the chosen agent is always busy: its owner takes a free one, and tries again with that", async () => {
+  const web = { id: "web", name: "web", workspace: "shop" };
+  const app = await open([rule("changes", { then: [{ ...either[0], to: web }] })], wishedNow(), { ...demo, terminals: [terminal("web", "working"), terminal("api", "done")], send: (id) => id === "api" || busy() });
+  await app.press("Change");
+  await app.choose(app.parts("choice").find((one) => one.id.startsWith("who ")).id, "any");
+  await app.press("Save and turn on");
+  await app.press("Try again");
+  assert.deepEqual(app.of("send").map(([id]) => id), ["web", "api"]);
+});
+
+test("when it cannot be kept that it is tried again, it is not", async () => {
+  const kept = new Map(Object.entries({ rules: [rule("changes", { id: "r", then: [send()] })], mind: { seen: { r: {} } } }));
+  let isFull = false;
+  const store = { get: (key, otherwise = null) => structuredClone(kept.get(key)) ?? otherwise, set: async (key, value) => { if (isFull) throw new Error("more than 1 MB"); kept.set(key, structuredClone(value)); }, remove: async () => {}, keys: () => [] };
+  const app = await start({ now: NOW, exec: gh(wishedNow()), terminals: [terminal("api", "done")], send: busy, more: { store } });
+  isFull = true;
+  await app.press("Try again");
+  assert.equal(app.of("send").length, 1);
+});
+
+test("an agent that waits: tried again only while it still waits for the same", async () => {
+  const waits = (minutes) => terminal("api", "waiting", { since: NOW - minutes * 60000 });
+  const of = rule("waited", { then: [{ kind: "send", workspace: "till", text: "Look" }] });
+  for (const [now, n] of [[waits(6), 1], [waits(0), 0], [terminal("api", "working"), 0]]) {
+    const app = await open([of], {}, { terminals: [waits(6)] });
+    assert.match(app.shows(), /No agent in the workspace till/);
+    app.terminals = [now, terminal("other", "done", { workspace: "till" })];
+    await app.press("Try again");
+    assert.equal(app.of("send").length, n);
+  }
+});
+
+test("nobody can be asked for this rule: said, and it is not called asking", async () => {
+  for (const [of, more, words] of [[{ login: "can", then: [{ kind: "add", label: "" }] }, {}, /`gh` is not logged in as @can/], [{ then: [{ kind: "add", label: "" }] }, { accounts: { logins: [], active: null } }, /`gh` is not logged in as @deniz/]]) {
+    const app = await formOf(of, more);
+    assert.match(app.shows(), words);
+    assert.doesNotMatch(app.shows(), /Asking GitHub/);
+    fits(app);
+  }
+  const empty = await open([], {}, { accounts: { logins: [], active: null } });
+  await empty.press("Empty rule");
+  assert.match(empty.shows(), /`gh` is not logged in\. Run/);
+  assert.doesNotMatch(empty.shows(), /Asking GitHub/);
+  const agents = await formOf({ then: [{ kind: "add", label: "x" }] });
+  await agents.choose("kind", "finished");
+  assert.doesNotMatch(agents.shows(), /Asking GitHub/);
+  assert.equal(choiceBy(agents, "label "), undefined);
+});
+
+test("what Weavr shows first is said once, however many steps there are", async () => {
+  const app = await formOf({ then: [send(), send(), either[0]] }, demo);
+  assert.equal(app.shows().match(/shows you each line/g).length, 1);
+});
+
+// ---- ready texts ----
+
+const field = (app, label) => app.parts("field").find((one) => one.label === label);
+const ORIGINAL = "The checks of pull request {repository} #{number} failed. Find out why and tell me. Change nothing yet. {address}";
+
+test("a new step begins with the ready text of its event, and follows when another event is chosen", async () => {
+  const app = await open([], {}, demo);
+  await app.press("Empty rule");
+  await app.choose("kind", "failed");
+  await app.choose("add", "start");
+  assert.equal(field(app, WORDS.en.form.text).now, ORIGINAL);
+  await app.choose("kind", "finished");
+  assert.doesNotMatch(field(app, WORDS.en.form.text).now, /[{}]/);
+  assert.doesNotMatch(app.shows(), /In braces only/);
+  await app.type(field(app, WORDS.en.form.text).id, "Go on");
+  await app.choose("kind", "failed");
+  assert.equal(field(app, WORDS.en.form.text).now, "Go on", "what its owner wrote stays");
+});
+
+test("ready texts are changed on their page, for each kind and language, and go back", async () => {
+  const app = await open([rule("failed", { name: "Red", on: false, then: [send("Mine")] })], {}, demo);
+  await app.press("Ready texts");
+  await app.choose("ready kind", "failed");
+  for (const words of [/\{repository\}[^]*such as deniz\/shop/, /\{number\}/, /\{address\}/, /\{branch\}/, /This is the original/]) assert.match(app.shows(), words);
+  fits(app);
+  assert.equal(field(app, WORDS.en.ready.text).now, ORIGINAL);
+  await app.type(field(app, WORDS.en.ready.text).id, "See {address}");
+  assert.equal(app.store.get("texts").en.ready.failed, "See {address}");
+  await app.press("Back");
+  await app.press("New rule");
+  await app.press("Checks failed: tell the agent that works there");
+  assert.equal(field(app, WORDS.en.form.text).now, "See {address}");
+  await app.press("Back");
+  assert.equal(app.store.get("rules")[0].then[0].text, "Mine");
+  // In the other language it is that one's own.
+  const other = await start({ now: NOW, language: "tr", store: Object.fromEntries(app.store), exec: gh({}) });
+  await other.press(WORDS.tr.ready.title);
+  await other.choose("ready kind", "failed");
+  assert.match(field(other, WORDS.tr.ready.text).now, /kontrolleri/);
+  fits(other);
+  const next = await start({ now: NOW, store: Object.fromEntries(app.store), exec: gh({}) });
+  await next.press("Ready texts");
+  await next.choose("ready kind", "failed");
+  assert.equal(field(next, WORDS.en.ready.text).now, "See {address}");
+  await next.press("Back to the original");
+  assert.equal(field(next, WORDS.en.ready.text).now, ORIGINAL);
+  assert.equal(next.store.get("texts").en.ready.failed, undefined);
+});
+
+test("a ready text that could not be used is not kept, and that is said", async () => {
+  const app = await open([rule("failed", { on: false })]);
+  await app.press("Ready texts");
+  const id = field(app, WORDS.en.ready.text).id;
+  await app.type(id, "Good {number}");
+  await app.type(id, "Look at {title}");
+  assert.match(app.shows(), /Not kept yet: In braces only/);
+  fits(app);
+  assert.equal(app.store.get("texts").en.ready.requested, "Good {number}");
+  await app.type(id, "");
+  assert.equal(app.store.get("texts").en.ready.requested, undefined, "empty is the original");
+});
+
+test("the text of a step becomes the ready one with a press, if it can be one", async () => {
+  const app = await formOf({ then: [send("Look at {number}")] });
+  await app.press("Use this from now on");
+  assert.equal(app.store.get("texts").en.ready.failed, "Look at {number}");
+  assert.doesNotMatch(app.shows(), /Use this from now on/);
+  await app.choose("add", "send");
+  assert.equal(app.parts("field").filter((one) => one.label === WORDS.en.form.text)[1].now, "Look at {number}");
+  await app.type(field(app, WORDS.en.form.text).id, "Look at {title}");
+  assert.doesNotMatch(app.shows(), /Use this from now on/);
+  fits(app);
+});
+
+test("what a notice says can be changed; empty means the original", async () => {
+  const run = async (texts) => (await open([rule("changes")], { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) }, { store: { texts } })).of("notify");
+  assert.deepEqual(await run({ en: { notices: { changes: "Somebody wants more in {what}, {what}" } } }), [["Somebody wants more in deniz/shop #12, deniz/shop #12", "Changes are wanted"]]);
+  for (const texts of [{ en: { notices: { changes: "" } } }, { tr: { notices: { changes: "Bak: {what}" } } }, { en: { notices: { changes: "{title}" } } }]) assert.deepEqual((await run(texts)).map(([title]) => title), ["Changes wanted: deniz/shop #12"]);
+  const turkish = await open([rule("changes")], wishedNow(), { language: "tr", store: { texts: { en: { notices: { changes: "More in {what}" } }, tr: { notices: { changes: "Bak: {what}" } } } } });
+  assert.deepEqual(turkish.of("notify").map(([title]) => title), ["Bak: deniz/shop #12"]);
+  const app = await open([rule("changes", { on: false })]);
+  await app.press("Ready texts");
+  await app.choose("ready kind", "changes");
+  assert.match(app.shows(), /Empty means the original: Changes wanted: \{what\}/);
+  await app.type(field(app, WORDS.en.ready.notice).id, "More in {what}");
+  assert.equal(app.store.get("texts").en.notices.changes, "More in {what}");
+  await app.type(field(app, WORDS.en.ready.notice).id, "");
+  assert.equal(app.store.get("texts").en.notices.changes, undefined);
+});
+
+// ---- what an earlier version kept ----
+
+/** As version 1.3.0 left it: rules of two logins, of which `gh` used deniz, and what had happened. */
+const of130 = () => ({
+  login: "deniz", paused: false, workspaces: ["shop"],
+  rules: [
+    { id: "1766740000000 1", name: "Mine", on: true, login: "deniz", since: NOW - 7200000, stopped: false, when: { kind: "changes", count: 2, minutes: 5 }, where: { repositories: ["deniz/shop"], whose: "mine", with: "ready", without: "", workspace: null, strangers: false }, then: [{ kind: "send", workspace: null, text: "Look at {address}", to: { id: "web", name: "web", workspace: "shop" } }, { kind: "tell" }] },
+    { id: "1766740000000 2", name: "Rested", on: true, login: "elif", since: NOW - 7200000, stopped: false, when: { kind: "changes", count: 2, minutes: 5 }, where: { repositories: null, whose: "both", with: "", without: "", workspace: null, strangers: false }, then: [{ kind: "tell" }] },
+  ],
+  mind: { seen: { "1766740000000 1": { "deniz/shop#12 changes old": NOW - 3600000 } }, times: { "1766740000000 1": [NOW - 600000] }, caused: {}, given: {}, left: { "1766740000000 1": 2 } },
+  log: [{ id: "1766740000000 9", at: NOW - 600000, name: "Mine", kind: "changes", what: "deniz/shop #12", address: "https://github.com/deniz/shop/pull/12", steps: [{ kind: "send", why: "notFree" }, { kind: "tell" }] }],
+});
+
+test("what 1.3.0 kept goes on: nothing runs twice, what is new runs, and a rule that rested wakes with what comes next", async () => {
+  const wishes = { deniz: [wish("old", 11, "can")], elif: [wish("there", 1, "can")] };
+  const often = (args, app_, as) => answer({ login: as, mine: [pull(as === "elif" ? 21 : 12, { by: as, labels: ["Ready"], wishes: [...wishes[as]] })] });
+  const app = await start({ now: NOW, store: of130(), exec: gh({ often, places: (args, app_, as) => places([], as) }), terminals: [terminal("web", "done")], ...two });
+  assert.deepEqual([app.of("send"), app.of("notify")], [[], []]);
+  for (const words of [/\[x\] Mine/, /\[x\] Rested/, /2 from people outside/, /deniz\/shop #12/, /Nobody said yes/]) assert.match(app.shows(), words);
+  // What has to be known for that was not kept then.
+  assert.doesNotMatch(app.shows(), /Try again/);
+  fits(app);
+  wishes.deniz.push(wish("new", 0, "can"));
+  wishes.elif.push(wish("next", 0, "can"));
+  await app.pass(40000);
+  assert.deepEqual([app.of("send").map(([id]) => id), app.of("notify").flat().join(" ").match(/#\d+/g).sort()], [["web"], ["#12", "#21"]]);
+  assert.deepEqual(app.store.get("rules").map((one) => one.login), ["deniz", "elif"]);
 });
 
 // ---- pausing ----
@@ -497,28 +987,30 @@ test("trying names who would get it, or says that a new one would start", async 
   }
 });
 
-test("who does it is one question: any free one, always a new one, or one of the open agents by name", async () => {
-  const { WORDS } = await import("../words.js");
-  const terminals = [terminal("api", "done"), terminal("web", "working", { workspace: "till", agent: null }), terminal("till", "working", { workspace: "books" })];
+test("who does it is one question: no one in particular first, then the open agents by workspace, each with its sign", async () => {
+  const terminals = [terminal("api", "done"), terminal("web", "working", { workspace: "till", agent: null }), terminal("till", "working", { workspace: "books" }), terminal("cart", "waiting")];
   for (const language of ["en", "tr"]) {
     const { form, empty, whoFor } = WORDS[language];
     const app = await open([], {}, { ...demo, language, terminals });
     await app.press(empty);
     await app.choose("add", "start");
-    const who = () => app.parts("choice").find((one) => one.id.startsWith("who "));
+    const who = () => choiceBy(app, "who ");
     assert.deepEqual([who().label, who().value], [form.who, "any"]);
-    assert.deepEqual(who().choices.map((one) => one.title), [form.any, form.always, "api · shop · Demo Agent", "till · books · Demo Agent"]);
+    assert.deepEqual(who().choices, [
+      { id: "any", title: form.any, group: form.nobody }, { id: "always", title: form.always, group: form.nobody },
+      { id: "to api", title: "api", group: "shop", about: "Demo Agent", state: "done" },
+      { id: "to till", title: "till", group: "books", about: "Demo Agent", state: "working" },
+      { id: "to cart", title: "cart", group: "shop", about: "Demo Agent", state: "waiting" },
+    ]);
     assert.ok(app.shows().includes(form.free));
     fits(app);
-
     await app.choose(who().id, "always");
     assert.ok(!app.shows().includes(form.free));
     fits(app);
-
     await app.choose(who().id, "to till");
-    assert.ok(app.shows().includes(form.ifBusy("till")) && app.shows().includes(form.elseNew));
+    assert.ok(app.shows().includes(form.busyNew));
     fits(app);
-    await app.type(app.parts("field").find((one) => one.label === form.task).id, "Look");
+    await app.type(app.parts("field").find((one) => one.label === form.text).id, "Look");
     await app.press(form.save);
     const [step] = app.store.get("rules")[0].then;
     assert.deepEqual([step.open, step.to], [true, { id: "till", name: "till", workspace: "books" }]);
@@ -527,14 +1019,25 @@ test("who does it is one question: any free one, always a new one, or one of the
   }
 });
 
+test("what belongs to a new agent is asked only where one can start", async () => {
+  const app = await open([], {}, { ...demo, terminals: [terminal("api", "done")] });
+  await app.press("Empty rule");
+  await app.choose("add", "send");
+  await app.choose("add", "start");
+  const has = () => ["who ", "agent ", "workspace "].map((word) => app.parts("choice").filter((one) => one.id.startsWith(word)).length);
+  assert.deepEqual(has(), [2, 1, 2]);
+  await app.choose(choiceBy(app, "who ").id, "to api");
+  assert.deepEqual(has(), [2, 1, 1]);
+});
+
 test("a line can be for one agent as well, and then no workspace is asked for", async () => {
   const app = await open([rule("changes", { on: false, then: [send()] })], {}, { ...demo, terminals: [terminal("api", "done")] });
   await app.press("Change");
   const ids = (word) => app.parts("choice").filter((one) => one.id.startsWith(word));
-  assert.deepEqual([ids("who ")[0].value, ids("who ")[0].choices.map((one) => one.title), ids("workspace ").length], ["any", ["Whoever is there, a free one first", "api · shop · Demo Agent"], 1]);
+  assert.deepEqual([ids("who ")[0].value, ids("who ")[0].choices.map((one) => one.title), ids("workspace ").length], ["any", [WORDS.en.form.anyLine, "api"], 1]);
   await app.choose(ids("who ")[0].id, "to api");
   assert.equal(ids("workspace ").length, 0);
-  assert.match(app.shows(), /If it is not open, this step is not done and you are told/);
+  assert.match(app.shows(), /If it is not open, the step is not done and you are told/);
   fits(app);
   await app.choose(ids("who ")[0].id, "any");
   assert.equal(ids("workspace ").length, 1);
@@ -545,7 +1048,7 @@ test("a chosen agent that is not open now stays chosen, and is called that", asy
   const app = await open([rule("changes", { on: false, then: [{ ...either[0], to: gone }] })], {}, { ...demo, terminals: [] });
   await app.press("Change");
   const [who] = app.parts("choice").filter((one) => one.id.startsWith("who "));
-  assert.deepEqual([who.value, who.choices.find((one) => one.id === who.value).title], ["to old", "api · shop · not open now"]);
+  assert.deepEqual([who.value, who.choices.find((one) => one.id === who.value)], ["to old", { id: "to old", title: "api", group: "shop", about: "not open now" }]);
   fits(app);
 });
 
@@ -562,7 +1065,7 @@ test("the chosen agent gets the line also while it works, and nobody else does w
 test("the form of a rule from before the choice says that it always starts a new one", async () => {
   const app = await open([rule("changes", { on: false, then: begins })], {}, { ...demo, terminals: [terminal("api", "done")] });
   await app.press("Change");
-  assert.match(app.shows(), /Who does it\nWho does it: Always a new agent/);
+  assert.match(app.shows(), /Who does it\nWho does it: A new agent every time/);
 });
 
 test("where either can happen, both are said: whether a line is shown first, and whether a start is", async () => {
@@ -587,11 +1090,10 @@ test("a rule is made from a template, says what is missing, and begins with what
   const node = pull(12, { approvals: twice });
   const app = await open([], { often: answer({ mine: [node] }), before: before(node) });
   await app.press("2 approvals: add a label");
-  assert.match(app.shows(), /Write the name of the label/);
+  assert.match(app.shows(), /Choose a label/);
   fits(app);
-  const id = app.parts("field").find((one) => one.label === "Label").id;
-  await app.type(id, "CI:full");
-  assert.doesNotMatch(app.shows(), /Write the name of the label/);
+  await app.choose(choiceBy(app, "label ").id, "label ci:full");
+  assert.doesNotMatch(app.shows(), /Choose a label/);
   await app.choose("count", "3");
   await app.press("Save and turn on");
   const [kept] = app.store.get("rules");
@@ -604,19 +1106,19 @@ test("a rule is made from a template, says what is missing, and begins with what
 test("steps are added, moved and removed; the risk of strangers stands beside its tick", async () => {
   const app = await open([], {}, { terminals: [terminal("api", "quiet")] });
   await app.press("Empty rule");
-  assert.match(app.shows(), /Say what it does/);
-  assert.doesNotMatch(app.shows(), /people outside/);
+  assert.match(app.shows(), /Say what the rule does/);
+  assert.doesNotMatch(app.shows(), /from outside/);
   await app.choose("add", "tell");
   await app.choose("add", "send");
-  assert.match(app.shows(), /\[ \] Also from people outside the repository/);
-  assert.match(app.shows(), /Careful: the agent will read what they wrote/);
+  assert.match(app.shows(), /\[ \] Also for people from outside/);
+  assert.match(app.shows(), /skips people who are not members, forks and bots/);
   assert.ok(!app.parts("choice").find((one) => one.id === "add").choices.some((one) => one.id === "start"), "this app cannot start agents");
-  await app.press("Up");
-  await app.type(app.parts("field").find((one) => one.label === "Text").id, "Look at {title}");
+  await app.drag(1, 0);
+  await app.type(app.parts("field").find((one) => one.label === WORDS.en.form.text).id, "Look at {title}");
   assert.match(app.shows(), /In braces only/);
   fits(app);
   await app.choose("kind", "finished");
-  assert.doesNotMatch(app.shows(), /people outside/);
+  assert.doesNotMatch(app.shows(), /from outside/);
   await app.press("Remove this step");
   assert.doesNotMatch(app.shows(), /In braces only/);
   await app.press("Save and turn on");
@@ -624,18 +1126,171 @@ test("steps are added, moved and removed; the risk of strangers stands beside it
   assert.deepEqual([kept.login, kept.then], [null, [{ kind: "tell" }]]);
 });
 
-test("chosen repositories: from the list, or written", async () => {
-  const app = await open([], {}, {});
-  await app.press("Checks failed: tell the agent that works there");
-  await app.choose("repositories", "some");
-  assert.match(app.shows(), /Choose a repository/);
-  assert.match(app.shows(), /\[ \] elif\/till/);
-  await app.press("elif/till");
-  const other = app.parts("field").find((one) => one.enter);
-  other.enter("deniz/books");
-  other.enter("not a name");
+const formOf = async (of, more = {}, what = {}) => {
+  const app = await open([rule("failed", { on: false, name: "Red", ...of })], what, more);
+  await app.press("Change");
+  return app;
+};
+const row = (one, id) => one.choices.find((choice) => choice.id === id);
+
+test("repositories: one choice with ticks, and none ticked means all", async () => {
+  const app = await formOf({ then: [send()] });
+  const repositories = () => choiceBy(app, "repositories");
+  assert.deepEqual([repositories().many, repositories().value, repositories().label, repositories().choices.map((one) => one.id)], [true, [], "All repositories", ["deniz/shop", "elif/till"]]);
+  assert.match(app.shows(), /None ticked means all repositories/);
+  fits(app);
+  await app.tick("repositories", "elif/till");
+  assert.doesNotMatch(app.shows(), /None ticked/);
+  await app.tick("repositories", "deniz/shop");
+  assert.deepEqual(repositories().value, ["deniz/shop", "elif/till"]);
   await app.press("Save and turn on");
-  assert.deepEqual(app.store.get("rules")[0].where.repositories, ["elif/till", "deniz/books"]);
+  assert.deepEqual(app.store.get("rules")[0].where.repositories, ["deniz/shop", "elif/till"]);
+  await app.press("Change");
+  await app.tick("repositories", "deniz/shop");
+  await app.tick("repositories", "elif/till");
+  await app.press("Save and turn on");
+  assert.equal(app.store.get("rules")[0].where.repositories, null);
+  assert.equal(app.parts("field").length, 0);
+});
+
+test("a repository that GitHub does not list stays in the rule and is seen", async () => {
+  const app = await formOf({ where: { repositories: ["can/old", "deniz/shop"] } });
+  const { value, choices } = choiceBy(app, "repositories");
+  assert.deepEqual([value, choices.map((one) => [one.id, one.about])], [["can/old", "deniz/shop"], [["can/old", WORDS.en.form.notListed], ["deniz/shop", undefined], ["elif/till", undefined]]]);
+  await app.tick("repositories", "elif/till");
+  await app.press("Save and turn on");
+  assert.deepEqual(app.store.get("rules")[0].where.repositories, ["can/old", "deniz/shop", "elif/till"]);
+});
+
+test("while the repositories are asked for, that is said; a hundred and more still fit", async () => {
+  let say = null;
+  const app = await formOf({ where: { repositories: Array.from({ length: 150 }, (_, i) => `can/n${i}`) } }, {}, { places: () => new Promise((done) => { say = done; }) });
+  assert.match(app.shows(), /Asking GitHub for your repositories/);
+  say(ok(places(Array.from({ length: 100 }, (_, i) => `deniz/n${i}`))));
+  await app.settle();
+  assert.doesNotMatch(app.shows(), /Asking GitHub for your repositories/);
+  assert.equal(choiceBy(app, "repositories").choices.length, 200);
+  fits(app);
+});
+
+test("labels are picked: those of the chosen repositories, or of all, once by name, each with its colour", async () => {
+  const app = await formOf({});
+  assert.equal(asked(app, "labels").length, 0, "nobody is asked before somebody wants one");
+  assert.equal(choiceBy(app, "with"), undefined);
+  await app.press("More conditions");
+  assert.equal(asked(app, "labels").length, 1);
+  for (const which of ["with", "without"]) {
+    const { value, choices } = choiceBy(app, which);
+    assert.deepEqual([value, choices[0].id], ["none", "none"]);
+    assert.deepEqual(choices.slice(1), [{ id: "label ci:full", title: "CI:full", colour: "#D73A4A" }, { id: "label odd", title: "odd" }, { id: "label ready", title: "ready", colour: "#0e8a16" }, { id: "label till only", title: "till only", colour: "#c5def5" }]);
+  }
+  for (const words of [WORDS.en.form.withWhat, WORDS.en.form.withoutWhat]) assert.ok(app.shows().includes(words));
+  fits(app);
+  await app.tick("repositories", "elif/till");
+  assert.deepEqual(choiceBy(app, "without").choices.map((one) => one.title).slice(1), ["Ready", "till only"]);
+  assert.equal(asked(app, "labels").length, 1, "what is known is not asked again");
+  await app.choose("with", "label ready");
+  await app.choose("without", "label till only");
+  await app.press("Save and turn on");
+  assert.deepEqual([app.store.get("rules")[0].where.with, app.store.get("rules")[0].where.without], ["Ready", "till only"]);
+  assert.match(app.shows(), /Only with the label “Ready”/);
+  assert.match(app.shows(), /Not with the label “till only”/);
+  assert.doesNotMatch(app.shows(), /[+−] /);
+  fits(app);
+  // Folded unless one is set. A label may be new since the last time.
+  await app.press("Change");
+  assert.equal(asked(app, "labels").length, 2);
+  assert.equal(choiceBy(app, "with").value, "label ready");
+  await app.choose("with", "none");
+  assert.equal(choiceBy(app, "with").value, "none");
+});
+
+test("a label that GitHub does not list stays chosen and is called that, but not while it is asked", async () => {
+  let say = null;
+  const app = await formOf({ where: { with: "Gone" }, then: [{ kind: "add", label: "Old one" }] }, {}, { labels: (args, app_, as) => new Promise((done) => { say = () => done(ok(labels(query(args), LABELS, as))); }) });
+  const chosen = (word) => { const one = choiceBy(app, word); return row(one, one.value); };
+  assert.match(app.shows(), /Asking GitHub for the labels/);
+  assert.deepEqual([chosen("with"), chosen("label ")], [{ id: "label gone", title: "Gone" }, { id: "label old one", title: "Old one" }]);
+  say();
+  await app.settle();
+  assert.doesNotMatch(app.shows(), /Asking GitHub for the labels/);
+  assert.deepEqual([chosen("with").about, chosen("label ").about], ["not found", "not found"]);
+  await app.press("Save and turn on");
+  assert.deepEqual([app.store.get("rules")[0].where.with, app.store.get("rules")[0].then[0].label], ["Gone", "Old one"]);
+});
+
+test("labels are asked for as the login of the rule, and those of another login are not shown", async () => {
+  const mine = { "deniz/shop": [["mine", "111111"]] };
+  const theirs = { "deniz/shop": [["theirs", "222222"]] };
+  const app = await formOf({ where: { with: "x" } }, two, { places: (args, app_, as) => places(["deniz/shop"], as), labels: (args, app_, as) => labels(query(args), as === "elif" ? theirs : mine, as) });
+  const names = () => choiceBy(app, "with").choices.map((one) => one.title).slice(1);
+  assert.deepEqual(names(), ["x", "mine"]);
+  await app.choose("account", "elif");
+  assert.deepEqual(names(), ["x", "theirs"]);
+});
+
+test("labels are bounded: twenty repositories are asked, and a choice stays within what the app takes", async () => {
+  const all = Array.from({ length: 30 }, (_, i) => `deniz/n${i}`);
+  const many = Object.fromEntries(all.map((name, i) => [name, [["common", "0e8a16"], ...Array.from({ length: 60 }, (_, n) => [`l${i}-${n}`, "111111"])]]));
+  const app = await formOf({ where: { with: "Gone" } }, {}, { places: places(all), labels: (args, app_, as) => labels(query(args), many, as) });
+  assert.equal([...query(asked(app, "labels")[0]).matchAll(/r\d+: /g)].length, 20);
+  const { choices } = choiceBy(app, "with");
+  assert.ok(choices.length <= 200 && choices.length > 150);
+  assert.ok(choices.some((one) => one.title === "common"), "what most repositories have comes first");
+  assert.match(app.shows(), /Not all labels are listed/);
+  fits(app);
+});
+
+test("no labels, or no answer: said, and the form goes on", async () => {
+  const none = await formOf({ then: [{ kind: "add", label: "" }] }, {}, { labels: (args, app_, as) => labels(query(args), {}, as) });
+  assert.match(none.shows(), /These repositories have no labels/);
+  fits(none);
+  const app = await formOf({ then: [{ kind: "add", label: "" }] }, {}, { labels: fail("HTTP 502: bad") });
+  assert.match(app.shows(), /GitHub did not answer: HTTP 502/);
+  assert.doesNotMatch(app.shows(), /no labels/);
+  assert.ok(asked(app, "labels").length <= 2);
+});
+
+test("steps are dragged to another place, with what stands in them", async () => {
+  const app = await formOf({ then: [{ kind: "tell" }, send("One"), send("Two")] });
+  const id = app.parts("field").find((one) => one.value === "Two").id;
+  await app.type(id, "Three");
+  await app.drag(2, 0);
+  assert.match(app.shows(), /1\. Give the agent a line[^]*: Three\][^]*2\. Tell me[^]*3\. Give the agent a line[^]*: One\]/);
+  await app.drag(0, 1);
+  await app.press("Save and turn on");
+  assert.deepEqual(app.store.get("rules")[0].then.map((step) => step.text ?? step.kind), ["tell", "Three", "One"]);
+  await app.press("Change");
+  assert.ok(!app.parts("icon").some((one) => one.name === "up"));
+  await app.press("Remove this step");
+  await app.press("Remove this step");
+  fits(app);
+});
+
+test("people from outside: the switch says what it is for, and in private repositories only bots and forks are left", async () => {
+  const what = { places: places(["deniz/shop", "elif/till"], "deniz", ["deniz/shop"]) };
+  const seen = async (of, store = {}) => {
+    const app = await formOf({ id: "r", then: [send()], ...of }, { store }, what);
+    const all = app.shows();
+    fits(app);
+    return [WORDS.en.strangers, WORDS.en.botsAndForks].findIndex((name) => app.parts("switch").some((one) => one.label === name)) + (all.includes(WORDS.en.risk) ? 10 : 0);
+  };
+  const [anybody, onlyBots, nothing, atRisk] = [0, 1, -1, 10];
+  const inPrivate = { repositories: ["deniz/shop"], whose: "others" };
+  assert.equal(await seen({}), anybody);
+  assert.equal(await seen({ where: { repositories: ["deniz/shop", "elif/till"] } }), anybody);
+  assert.equal(await seen({ where: { repositories: ["can/unknown"] } }), anybody);
+  assert.equal(await seen({ where: inPrivate }), onlyBots);
+  assert.equal(await seen({ where: { ...inPrivate, strangers: true } }), onlyBots + atRisk);
+  // One's own there: nobody but oneself, unless it is a fork or somebody comments.
+  const own = { ...inPrivate, whose: "mine" };
+  assert.equal(await seen({ where: own }), nothing);
+  assert.equal(await seen({ where: { ...own, strangers: true } }), onlyBots + atRisk);
+  assert.equal(await seen({ when: { kind: "comment" }, where: own }), onlyBots);
+  assert.equal(await seen({ when: { kind: "changes" }, where: own }), onlyBots);
+  // It left somebody out: then its owner has to find the switch.
+  assert.equal(await seen({ where: own }, { mind: { seen: { r: {} }, left: { r: 1 } } }), onlyBots);
+  assert.equal(await seen({ where: own, then: [{ kind: "tell" }] }), nothing);
 });
 
 test("a rule is deleted with two presses, and its memory with it", async () => {
@@ -649,7 +1304,7 @@ test("a rule is deleted with two presses, and its memory with it", async () => {
 });
 
 test("changing a rule of another login keeps whose it is", async () => {
-  const app = await open([rule("failed", { name: "Red", login: "elif" })], { often: answer() });
+  const app = await open([rule("failed", { name: "Red", login: "elif" })], { often: (args, app_, as) => answer({ login: as }) }, two);
   await app.press("Change");
   await app.type("name of " + app.store.get("rules")[0].id, "Redder");
   await app.press("Save and turn on");
@@ -667,11 +1322,20 @@ test("trying shows what it would do for the newest that fits, and does nothing",
   assert.match(app.shows(), /\[ \] Red/);
 });
 
-test("trying a rule of another login shows nothing of this one", async () => {
-  const app = await open([rule("failed", { name: "Red", on: false, login: "elif" })], { often: answer({ mine: [pull(12)] }) });
+test("trying a rule asks as its own login, and says when `gh` has it no more", async () => {
+  const often = (args, app_, as) => answer({ login: as, mine: [pull(as === "elif" ? 21 : 12, { by: as })] });
+  const of = [rule("failed", { name: "Red", on: false, login: "elif", where: { whose: "mine" } })];
+  const app = await open(of, { often }, two);
   await app.press("Try");
-  assert.match(app.shows(), /made for @elif/);
-  assert.doesNotMatch(app.shows(), /deniz\/shop/);
+  assert.match(app.shows(), /deniz\/shop #21/);
+  const others = await open([rule("failed", { on: false, login: "elif", where: { whose: "others" } })], { often: (args, app_, as) => answer({ login: as, theirs: /repo:elif\/shop/.test(query(args)) ? [pull(21)] : [] }), places: (args, app_, as) => places([`${as}/shop`], as) }, two);
+  await others.press("Try");
+  assert.match(others.shows(), /deniz\/shop #21/);
+  assert.equal(askedAs(app, "deniz"), 0);
+  const gone = await open(of, { often });
+  await gone.press("Try");
+  assert.match(gone.shows(), /not logged in as @elif/);
+  assert.doesNotMatch(gone.shows(), /deniz\/shop/);
 });
 
 test("what happened: the last fifty, each opens its page", async () => {
@@ -689,6 +1353,14 @@ test("what happened: the last fifty, each opens its page", async () => {
 test("what was kept and is broken is left out", async () => {
   const app = await open([rule("failed", { name: "Red" }), { id: "x" }, null].filter(Boolean), {}, { store: { rules: [rule("failed", { name: "Red" }), { id: "x" }, null], log: "x", mind: 5 } });
   assert.match(app.shows(), /\[x\] Red/);
+});
+
+test("the app has to have the parts that the form is made of", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { needs, permissions } = JSON.parse(await readFile(new URL("../mod.json", import.meta.url), "utf8"));
+  const [, , patch] = needs.split(".").map(Number);
+  assert.ok(needs.startsWith("1.0.") && patch >= 51, needs);
+  assert.deepEqual(permissions, { terminals: true, notify: true, send: true, act: true, run: ["gh"], logins: true });
 });
 
 test("nothing at GitHub is changed by looking, however long", async () => {
