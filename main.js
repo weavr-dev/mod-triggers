@@ -9,7 +9,8 @@ import { TIMES, checksOf, finished, isInTime, isLeftOut, isPlaceOf, isWhere, loo
 import { MOST_ASKED, againLine, askLine, beforeLine, labelLine, needsPlaces, question, questionLabels, questionPlaces, read, readBefore, readLabels, readPlaces, together } from "./github.js";
 import { draw } from "./panel.js";
 import { notNow, plan } from "./plan.js";
-import { EMPTY, isAtGitHub, isEither, isOfGitHub, isPlace, isRule, problems, startsAgent, templates } from "./rules.js";
+import { EMPTY, isAtGitHub, isEither, isOfGitHub, isPlace, isRule, problems, startsAgent } from "./rules.js";
+import { ORIGINALS, noticeProblem, own, ownNotice, readyText, templates, textProblem } from "./texts.js";
 import { WORDS } from "./words.js";
 
 const OFTEN = 30000;
@@ -30,7 +31,8 @@ const MOST_NAMED = 3;
 /** Nobody has to hear of these: the person did it, or it settled itself. */
 const QUIET = ["saidNo", "stopped", "over", "gone", "labels"];
 
-const words = () => WORDS[weavr.language] ?? WORDS.en;
+const language = () => (weavr.language in WORDS ? weavr.language : "en");
+const words = () => WORDS[language()];
 const isObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 // ---- what is kept ----
@@ -46,6 +48,8 @@ let written = JSON.stringify(mind);
 // What was in the middle of it when the app closed may have been done or not.
 let log = listOf("log").filter((one) => isObject(one) && Array.isArray(one.steps)).slice(0, LOG).map((one) => ({ ...one, steps: one.steps.map((step) => (step.waits ? { kind: step.kind, why: "unsure" } : step)) }));
 let workspaces = listOf("workspaces");
+/** What its owner wrote in place of the ready texts and of the notices. */
+let texts = own(weavr.store.get("texts"));
 
 // ---- what is known ----
 
@@ -73,6 +77,9 @@ let draft = null;
 let isMore = false;
 let isSure = false;
 let trial = null;
+/** The page of the ready texts: for which `kind`, and what stands in its fields, `null` before
+ * anything was written. A field keeps its text for as long as it has the same number, `n`. */
+let ready = null;
 let number = 0;
 
 /** What the app lets this mod do now, `start` and `lines`, each `no`, `asks` or `unseen`. An app
@@ -354,7 +361,8 @@ function give(id, wait) {
 /** What came of a step: `did`, or `why` it was not done and what was `said`. */
 const DO = {
   tell(rule, step, got, what) {
-    tell(words().events[rule.when.kind](whatOf(what)), nameOf(rule));
+    const { kind } = rule.when;
+    tell(ownNotice(texts, language(), kind, whatOf(what)) ?? words().events[kind](whatOf(what)), nameOf(rule));
     return { did: "done" };
   },
   async send(rule, { terminal, text }) {
@@ -576,6 +584,22 @@ async function tryOut(rule) {
 
 const edit = (more) => { [draft, isSure] = [{ ...draft, ...more }, false]; };
 const editWhere = (more) => edit({ where: { ...draft.where, ...more } });
+/** `text`: empty where it is the original again. */
+function setText(part, kind, text) {
+  const { [kind]: _, ...others } = texts[language()][part];
+  texts = { ...texts, [language()]: { ...texts[language()], [part]: { ...others, ...(text && { [kind]: text }) } } };
+  keep("texts", texts);
+}
+const readyNow = (kind) => readyText(texts, language(), kind);
+const showReady = (kind) => { ready = { kind, text: null, notice: null, n: (number += 1) }; };
+function readyPage() {
+  const { kind, text, notice, n } = ready;
+  const written = texts[language()].notices[kind] ?? "";
+  return {
+    kind, id: `${language()} ${n}`, text: text ?? readyNow(kind), notice: notice ?? written, isOwn: readyNow(kind) !== ORIGINALS[language()][kind], noticeOriginal: words().events[kind]("{what}"),
+    textProblem: text?.trim() ? textProblem(kind, text) : null, noticeProblem: notice?.trim() ? noticeProblem(notice) : null,
+  };
+}
 const withKeys = (then) => then.map((step) => ({ ...step, key: `${(number += 1)}` }));
 /** For which login the rule in the form works: the one it has, or that of a new one. */
 const loginOfDraft = () => draft.login ?? (accounts && usual(accounts, weavr.login()));
@@ -669,6 +693,27 @@ const does = {
   empty: () => open(EMPTY, true),
   edit: (rule) => open(rule, false),
   log: () => { page = "log"; },
+  ready() {
+    page = "ready";
+    showReady(ready?.kind ?? "requested");
+  },
+  readyKind: showReady,
+  readyText(text) {
+    ready = { ...ready, text };
+    if (!text.trim() || text === ORIGINALS[language()][ready.kind]) setText("ready", ready.kind, "");
+    else if (!textProblem(ready.kind, text)) setText("ready", ready.kind, text);
+  },
+  readyNotice(notice) {
+    ready = { ...ready, notice };
+    if (!noticeProblem(notice)) setText("notices", ready.kind, notice.trim());
+  },
+  original() {
+    setText("ready", ready.kind, "");
+    showReady(ready.kind);
+  },
+  useReady(text) {
+    if (!textProblem(draft.when.kind, text)) setText("ready", draft.when.kind, text === ORIGINALS[language()][draft.when.kind] ? "" : text);
+  },
   again: (id) => { tryAgain(id).catch((error) => console.log(error.message)); },
   open: (address) => weavr.open(address),
   try: tryOut,
@@ -679,7 +724,10 @@ const does = {
     prepare();
   },
   when(more) {
-    edit({ when: { ...draft.when, ...more } });
+    const [was, kind] = [draft.when.kind, more.kind ?? draft.when.kind];
+    // A ready text belongs to its event; what the owner wrote stays. As a new step, for a field keeps its text.
+    const then = draft.then.map((step) => (kind !== was && step.text === readyNow(was) ? withKeys([{ ...step, text: readyNow(kind) }])[0] : step));
+    edit({ when: { ...draft.when, ...more }, then });
     prepare();
   },
   where: editWhere,
@@ -692,7 +740,8 @@ const does = {
     prepare();
   },
   add(kind) {
-    const more = { send: { workspace: null, text: "" }, start: { open: true, agent: agents()?.[0]?.id ?? "", workspace: null, text: "" }, add: { label: "" }, remove: { label: "" } }[kind];
+    const text = readyNow(draft.when.kind);
+    const more = { send: { workspace: null, text }, start: { open: true, agent: agents()?.[0]?.id ?? "", workspace: null, text }, add: { label: "" }, remove: { label: "" } }[kind];
     edit({ then: [...draft.then, ...withKeys([{ kind, ...more }])] });
     prepare();
   },
@@ -733,7 +782,8 @@ weavr.view(() =>
   draw({
     page, rules, paused, log, accounts, isGone, troubles: troubles(), account: draft && loginOfDraft(), places: ofDraft()?.places ?? null, agents: agents() ?? [], terminals: weavr.terminals(), workspaces, isMore: draft && isUnfolded(), labels: draft && labelsNow(), isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
     draft: draft && { ...draft, problems: problems(whole()) }, canStart: canStart(), isActive, nameOf, may: may(), reason, canTry: (entry) => Boolean(toTry(entry)),
-    templates: templates(weavr.language, { agent: agents()?.[0]?.id, canStart: canStart() }), words: words(), now: Date.now(),
+    ready: page === "ready" && readyPage(), canBeReady: (text) => text !== readyNow(draft.when.kind) && !textProblem(draft.when.kind, text),
+    templates: templates(language(), { agent: agents()?.[0]?.id, canStart: canStart(), text: readyNow }), words: words(), now: Date.now(),
   }, does));
 
 async function begins() {

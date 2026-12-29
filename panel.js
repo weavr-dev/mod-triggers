@@ -77,7 +77,8 @@ const beginnings = ({ templates, words }, does) => [
 
 function listPage(state, does) {
   const { rules, log, words, paused, troubles, isActive, isFull, may } = state;
-  if (!rules.length) return [ui.text(words.intro, { colour: "muted" }), beginnings(state, does)];
+  const toReady = ui.button(words.ready.title, does.ready);
+  if (!rules.length) return [ui.text(words.intro, { colour: "muted" }), beginnings(state, does), ui.row(toReady)];
   const active = rules.filter(isActive);
   return [
     ui.row({ gap: 6, wrap: true }, ui.button(paused ? words.goOn : words.pause, does.pause, { main: paused })),
@@ -88,7 +89,7 @@ function listPage(state, does) {
     active.some(startsAgent) && may.start !== "unseen" && small(words.startsAsk),
     // One that turned itself off needs somebody to look at it.
     [...rules].sort((a, b) => Boolean(b.stopped) - Boolean(a.stopped)).map((rule) => card(rule, state, does)),
-    !isFull && ui.row(ui.button(words.make, does.make)),
+    ui.row({ gap: 6, wrap: true }, !isFull && ui.button(words.make, does.make), toReady),
     log.length > 0 && ui.column({ gap: 7 }, ui.line(), title(words.log.title), log.slice(0, 3).map((one) => happened(one, state, does)), log.length > 3 && ui.row(ui.button(words.log.all, does.log))),
   ];
 }
@@ -248,6 +249,7 @@ function stepForm(step, i, draft, state, does) {
       isStart && agents.length > 0 && choice(`agent ${step.key}`, canBeBoth ? form.newAgent : form.agent, started, agents.map(({ id, name }) => ({ id, title: name })), (agent) => change({ agent })),
       ui.column({ gap: 3 }, small(form.text), ui.field(`text ${step.key}`, { label: form.text, hint: form.text, value: step.text, change: (text) => change({ text }) })),
       isOfGitHub(draft) && small(form.fill),
+      state.canBeReady(step.text) && ui.row(ui.button(form.useReady, () => does.useReady(step.text))),
     ],
     (isLine || canBeBoth) && small(words.lines[may.lines] ?? words.lines.unknown),
     isStart && may.start !== "unseen" && small(state.canStart ? words.startsAsk : words.noStart),
@@ -280,6 +282,30 @@ function editPage(state, does) {
     small(form.isNew),
     ui.row({ gap: 6, wrap: true }, ui.button(form.save, does.save, { main: true, off: isOff }), ui.button(words.try, does.tryDraft, { off: isOff })),
     !draft.isNew && ui.row(ui.button(isSure ? form.deleteReally : form.delete, does.delete, { danger: isSure })),
+  ];
+}
+
+// ---- the ready texts ----
+
+const labelled = (label, part) => ui.column({ gap: 3 }, small(label), part);
+
+function readyPage({ ready, words }, does) {
+  const { ready: said, problems } = words;
+  const isPull = OF_GITHUB.includes(ready.kind);
+  const notKept = (name) => Boolean(name) && note("cross", "warning", `${said.notKept} ${problems[name]}`);
+  return [
+    top(said.title, words, does),
+    small(said.intro),
+    choice("ready kind", said.kind, ready.kind, [...OF_GITHUB, ...OF_AGENTS].map((id) => ({ id, title: words.kinds[id] })), does.readyKind),
+    labelled(said.text, ui.field(`ready text ${ready.id}`, { label: said.text, hint: said.text, value: ready.text, change: does.readyText })),
+    notKept(ready.textProblem),
+    ready.isOwn ? ui.row(ui.button(said.original, does.original)) : !ready.textProblem && small(said.isOriginal),
+    isPull ? ui.column({ gap: 3 }, small(said.words), Object.entries(said.what).map(([word, about]) => small(`{${word}}: ${about}`))) : small(said.noWords),
+    ui.line(),
+    labelled(said.notice, ui.field(`ready notice ${ready.id}`, { label: said.notice, hint: said.notice, value: ready.notice, change: does.readyNotice })),
+    notKept(ready.noticeProblem),
+    small(`${said.empty} ${ready.noticeOriginal}`),
+    small(said.whatWord),
   ];
 }
 
@@ -317,7 +343,7 @@ function trialPage(state, does) {
 // ---- all of it ----
 
 const troubleOf = ([name, said], words) => [words[name], said].filter(Boolean).join(" ");
-const PAGES = { list: listPage, new: newPage, edit: editPage, trial: trialPage, log: logPage };
+const PAGES = { ready: readyPage, list: listPage, new: newPage, edit: editPage, trial: trialPage, log: logPage };
 
 export function draw(state, does) {
   const { accounts, troubles, page, words, rules } = state;

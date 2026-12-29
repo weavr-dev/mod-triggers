@@ -622,6 +622,94 @@ test("an agent that waits: tried again only while it still waits for the same", 
   }
 });
 
+// ---- ready texts ----
+
+const field = (app, label) => app.parts("field").find((one) => one.label === label);
+const ORIGINAL = "The checks of pull request {repository} #{number} failed. Find out why and tell me. Change nothing yet. {address}";
+
+test("a new step begins with the ready text of its event, and follows when another event is chosen", async () => {
+  const app = await open([], {}, demo);
+  await app.press("Empty rule");
+  await app.choose("kind", "failed");
+  await app.choose("add", "start");
+  assert.equal(field(app, WORDS.en.form.text).now, ORIGINAL);
+  await app.choose("kind", "finished");
+  assert.doesNotMatch(field(app, WORDS.en.form.text).now, /[{}]/);
+  assert.doesNotMatch(app.shows(), /In braces only/);
+  await app.type(field(app, WORDS.en.form.text).id, "Go on");
+  await app.choose("kind", "failed");
+  assert.equal(field(app, WORDS.en.form.text).now, "Go on", "what its owner wrote stays");
+});
+
+test("ready texts are changed on their page, for each kind and language, and go back", async () => {
+  const app = await open([rule("failed", { name: "Red", on: false, then: [send("Mine")] })], {}, demo);
+  await app.press("Ready texts");
+  await app.choose("ready kind", "failed");
+  for (const words of [/\{repository\}[^]*such as deniz\/shop/, /\{number\}/, /\{address\}/, /\{branch\}/, /This is the original/]) assert.match(app.shows(), words);
+  fits(app);
+  assert.equal(field(app, WORDS.en.ready.text).now, ORIGINAL);
+  await app.type(field(app, WORDS.en.ready.text).id, "See {address}");
+  assert.equal(app.store.get("texts").en.ready.failed, "See {address}");
+  await app.press("Back");
+  await app.press("New rule");
+  await app.press("Checks failed: tell the agent that works there");
+  assert.equal(field(app, WORDS.en.form.text).now, "See {address}");
+  await app.press("Back");
+  assert.equal(app.store.get("rules")[0].then[0].text, "Mine");
+  // In the other language it is that one's own.
+  const other = await start({ now: NOW, language: "tr", store: Object.fromEntries(app.store), exec: gh({}) });
+  await other.press(WORDS.tr.ready.title);
+  await other.choose("ready kind", "failed");
+  assert.match(field(other, WORDS.tr.ready.text).now, /kontrolleri/);
+  fits(other);
+  const next = await start({ now: NOW, store: Object.fromEntries(app.store), exec: gh({}) });
+  await next.press("Ready texts");
+  await next.choose("ready kind", "failed");
+  assert.equal(field(next, WORDS.en.ready.text).now, "See {address}");
+  await next.press("Back to the original");
+  assert.equal(field(next, WORDS.en.ready.text).now, ORIGINAL);
+  assert.equal(next.store.get("texts").en.ready.failed, undefined);
+});
+
+test("a ready text that could not be used is not kept, and that is said", async () => {
+  const app = await open([rule("failed", { on: false })]);
+  await app.press("Ready texts");
+  const id = field(app, WORDS.en.ready.text).id;
+  await app.type(id, "Good {number}");
+  await app.type(id, "Look at {title}");
+  assert.match(app.shows(), /Not kept yet: In braces only/);
+  fits(app);
+  assert.equal(app.store.get("texts").en.ready.requested, "Good {number}");
+  await app.type(id, "");
+  assert.equal(app.store.get("texts").en.ready.requested, undefined, "empty is the original");
+});
+
+test("the text of a step becomes the ready one with a press, if it can be one", async () => {
+  const app = await formOf({ then: [send("Look at {number}")] });
+  await app.press("Use this from now on");
+  assert.equal(app.store.get("texts").en.ready.failed, "Look at {number}");
+  assert.doesNotMatch(app.shows(), /Use this from now on/);
+  await app.choose("add", "send");
+  assert.equal(app.parts("field").filter((one) => one.label === WORDS.en.form.text)[1].now, "Look at {number}");
+  await app.type(field(app, WORDS.en.form.text).id, "Look at {title}");
+  assert.doesNotMatch(app.shows(), /Use this from now on/);
+  fits(app);
+});
+
+test("what a notice says can be changed; empty means the original", async () => {
+  const run = async (texts) => (await open([rule("changes")], { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) }, { store: { texts } })).of("notify");
+  assert.deepEqual(await run({ en: { notices: { changes: "Somebody wants more in {what}, {what}" } } }), [["Somebody wants more in deniz/shop #12, deniz/shop #12", "Changes are wanted"]]);
+  for (const texts of [{ en: { notices: { changes: "" } } }, { tr: { notices: { changes: "Bak: {what}" } } }, { en: { notices: { changes: "{title}" } } }]) assert.deepEqual((await run(texts)).map(([title]) => title), ["Changes wanted: deniz/shop #12"]);
+  const app = await open([rule("changes", { on: false })]);
+  await app.press("Ready texts");
+  await app.choose("ready kind", "changes");
+  assert.match(app.shows(), /Empty means the original: Changes wanted: \{what\}/);
+  await app.type(field(app, WORDS.en.ready.notice).id, "More in {what}");
+  assert.equal(app.store.get("texts").en.notices.changes, "More in {what}");
+  await app.type(field(app, WORDS.en.ready.notice).id, "");
+  assert.equal(app.store.get("texts").en.notices.changes, undefined);
+});
+
 // ---- what an earlier version kept ----
 
 /** As version 1.3.0 left it: rules of two logins, of which `gh` used deniz, and what had happened. */

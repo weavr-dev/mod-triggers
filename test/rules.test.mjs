@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fill, givesLine, isRule, isTooLong, problems, startsAgent, templates } from "../rules.js";
+import { fill, givesLine, isRule, isTooLong, problems, startsAgent } from "../rules.js";
+import { templates } from "../texts.js";
 import { rule } from "./shop.mjs";
 
 const pr = { repository: "deniz/shop", number: 12, address: "https://github.com/deniz/shop/pull/12", branch: "feature/refund", isStranger: false };
