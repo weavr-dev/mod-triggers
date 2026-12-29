@@ -44,14 +44,14 @@ It speaks English and Turkish, and takes the colours of the app.
 2. Change what you like. What is still missing stands above the buttons. In short:
    - **When this happens:** one event.
    - **Which pull requests:** the account if `gh` has several, who opened them, and the repositories. Tick some, or none for all.
-   - **More conditions,** folded until you need them: *Only with this label* skips every pull request without it, *Except with this label* every one that has it. Labels are picked from those of your repositories, in their colours.
+   - **More conditions,** folded until you need them: *Only with one of these labels* skips every pull request that has none of them, *Except with one of these labels* every one that has any. Tick as many as you like. Labels are picked from those of your repositories, in their colours.
    - **What it does:** up to five steps, one after the other. Drag a step by its handle to move it, or use Alt+Up and Alt+Down there.
 3. Press **Try**. The page shows the pull request that would be taken, who would get the text or that a new agent would start, and the exact text.
 4. Press **Save and turn on**.
 
 What is there at that moment is no event: the rule begins with what comes next. The same holds when you change it, turn it off and on, or go on after **Pause all**.
 
-**An example.** Your team lets the long checks run once two people have approved, by the label `CI:full`. Take *2 approvals: add a label*, tick the repository, pick `CI:full` as the label, and pick it at **More conditions**, **Except with this label**, as well. No label and no number is built in: it is all in the rule.
+**An example.** Your team lets the long checks run once two people have approved, by the label `CI:full`. Take *2 approvals: add a label*, tick the repository, pick `CI:full` as the label, and pick it at **More conditions**, **Except with one of these labels**, as well. No label and no number is built in: it is all in the rule.
 
 ### What a text can hold
 

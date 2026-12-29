@@ -9,7 +9,7 @@ import { TIMES, checksOf, finished, isInTime, isLeftOut, isPlaceOf, isWhere, loo
 import { MOST_ASKED, againLine, askLine, beforeLine, labelLine, needsPlaces, question, questionLabels, questionPlaces, read, readBefore, readLabels, readPlaces, together } from "./github.js";
 import { draw } from "./panel.js";
 import { notNow, plan } from "./plan.js";
-import { EMPTY, isAtGitHub, isEither, isOfGitHub, isPlace, isRule, problems, startsAgent } from "./rules.js";
+import { EMPTY, isAtGitHub, isEither, isOfGitHub, isPlace, isRule, labelsIn, problems, startsAgent } from "./rules.js";
 import { ORIGINALS, noticeProblem, own, ownNotice, readyText, templates, textProblem } from "./texts.js";
 import { WORDS } from "./words.js";
 
@@ -628,7 +628,7 @@ function ofDraft() {
   const login = draft && isOfGitHub(draft) ? inside(accounts?.logins ?? [], loginOfDraft()) : undefined;
   return login ? about(login) : null;
 }
-const isUnfolded = () => isMore || Boolean(draft.where.with || draft.where.without);
+const isUnfolded = () => isMore || [draft.where.with, draft.where.without].some((some) => labelsIn(some).length);
 /** The repositories whose labels can be chosen: those of the rule, or all that are known. */
 const labelled = (of) => (draft.where.repositories ?? namesOf(of)).filter(isPlace);
 const isForLabels = () => isUnfolded() || draft.then.some((step) => step.kind === "add" || step.kind === "remove");

@@ -1,5 +1,5 @@
 // What counts as an event, and that it counts once. No calls to Weavr here.
-import { doesMore, whoseOf } from "./rules.js";
+import { doesMore, labelsIn, whoseOf } from "./rules.js";
 
 const HOUR = 3600000;
 /** What nobody has seen for so long is forgotten; it is too old to run anyway. */
@@ -33,9 +33,11 @@ export function isPlaceOf(rule, pr) {
   const whose = whoseOf(rule);
   return (rule.where.repositories?.includes(pr.repository) ?? true) && (whose === "both" || (whose === "mine") === pr.own);
 }
+/** Of several labels one is enough, to run and to be left out. */
 export function hasLabels({ where }, pr) {
-  const has = (label) => pr.labels.includes(label.trim().toLowerCase());
-  return (!where.with.trim() || has(where.with)) && (!where.without.trim() || !has(where.without));
+  const has = (label) => pr.labels.includes(label.toLowerCase());
+  const [some, none] = [labelsIn(where.with), labelsIn(where.without)];
+  return (!some.length || some.some(has)) && !none.some(has);
 }
 export const fits = (rule, pr) => isPlaceOf(rule, pr) && hasLabels(rule, pr);
 

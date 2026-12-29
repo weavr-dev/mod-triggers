@@ -1180,17 +1180,17 @@ test("labels are picked: those of the chosen repositories, or of all, once by na
   await app.press("More conditions");
   assert.equal(asked(app, "labels").length, 1);
   for (const which of ["with", "without"]) {
-    const { value, choices } = choiceBy(app, which);
-    assert.deepEqual([value, choices[0].id], ["none", "none"]);
-    assert.deepEqual(choices.slice(1), [{ id: "label ci:full", title: "CI:full", colour: "#D73A4A" }, { id: "label odd", title: "odd" }, { id: "label ready", title: "ready", colour: "#0e8a16" }, { id: "label till only", title: "till only", colour: "#c5def5" }]);
+    const { value, choices, label } = choiceBy(app, which);
+    assert.deepEqual([value, label], [[], WORDS.en.form[`${which}None`]]);
+    assert.deepEqual(choices, [{ id: "label ci:full", title: "CI:full", colour: "#D73A4A" }, { id: "label odd", title: "odd" }, { id: "label ready", title: "ready", colour: "#0e8a16" }, { id: "label till only", title: "till only", colour: "#c5def5" }]);
   }
   for (const words of [WORDS.en.form.withWhat, WORDS.en.form.withoutWhat]) assert.ok(app.shows().includes(words));
   fits(app);
   await app.tick("repositories", "elif/till");
-  assert.deepEqual(choiceBy(app, "without").choices.map((one) => one.title).slice(1), ["Ready", "till only"]);
+  assert.deepEqual(choiceBy(app, "without").choices.map((one) => one.title), ["Ready", "till only"]);
   assert.equal(asked(app, "labels").length, 1, "what is known is not asked again");
-  await app.choose("with", "label ready");
-  await app.choose("without", "label till only");
+  await app.tick("with", "label ready");
+  await app.tick("without", "label till only");
   await app.press("Save and turn on");
   assert.deepEqual([app.store.get("rules")[0].where.with, app.store.get("rules")[0].where.without], ["Ready", "till only"]);
   assert.match(app.shows(), /Only with the label “Ready”/);
@@ -1200,15 +1200,24 @@ test("labels are picked: those of the chosen repositories, or of all, once by na
   // Folded unless one is set. A label may be new since the last time.
   await app.press("Change");
   assert.equal(asked(app, "labels").length, 2);
-  assert.equal(choiceBy(app, "with").value, "label ready");
-  await app.choose("with", "none");
-  assert.equal(choiceBy(app, "with").value, "none");
+  assert.deepEqual(choiceBy(app, "with").value, ["label ready"]);
+  await app.tick("with", "label till only");
+  assert.deepEqual(choiceBy(app, "with").value, ["label ready", "label till only"]);
+  await app.press("Save and turn on");
+  assert.deepEqual(app.store.get("rules")[0].where.with, ["Ready", "till only"]);
+  assert.match(app.shows(), /Only with the label “Ready” or “till only”/);
+  await app.press("Change");
+  await app.tick("with", "label ready");
+  await app.tick("with", "label till only");
+  assert.deepEqual(choiceBy(app, "with").value, []);
+  await app.press("Save and turn on");
+  assert.equal(app.store.get("rules")[0].where.with, "");
 });
 
 test("a label that GitHub does not list stays chosen and is called that, but not while it is asked", async () => {
   let say = null;
   const app = await formOf({ where: { with: "Gone" }, then: [{ kind: "add", label: "Old one" }] }, {}, { labels: (args, app_, as) => new Promise((done) => { say = () => done(ok(labels(query(args), LABELS, as))); }) });
-  const chosen = (word) => { const one = choiceBy(app, word); return row(one, one.value); };
+  const chosen = (word) => { const one = choiceBy(app, word); return row(one, [one.value].flat()[0]); };
   assert.match(app.shows(), /Asking GitHub for the labels/);
   assert.deepEqual([chosen("with"), chosen("label ")], [{ id: "label gone", title: "Gone" }, { id: "label old one", title: "Old one" }]);
   say();
@@ -1223,7 +1232,7 @@ test("labels are asked for as the login of the rule, and those of another login 
   const mine = { "deniz/shop": [["mine", "111111"]] };
   const theirs = { "deniz/shop": [["theirs", "222222"]] };
   const app = await formOf({ where: { with: "x" } }, two, { places: (args, app_, as) => places(["deniz/shop"], as), labels: (args, app_, as) => labels(query(args), as === "elif" ? theirs : mine, as) });
-  const names = () => choiceBy(app, "with").choices.map((one) => one.title).slice(1);
+  const names = () => choiceBy(app, "with").choices.map((one) => one.title);
   assert.deepEqual(names(), ["x", "mine"]);
   await app.choose("account", "elif");
   assert.deepEqual(names(), ["x", "theirs"]);
