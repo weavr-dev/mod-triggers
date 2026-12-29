@@ -1,7 +1,7 @@
 // What GitHub is asked, how its answers are read, and the three lines for `gh` that change
 // something: a label on, a label off, failed checks once more. There is none that merges or
 // approves. No calls to Weavr here.
-import { isNumber, isOfGitHub, isPlace, whoseOf } from "./rules.js";
+import { isLabel, isNumber, isOfGitHub, isPlace, whoseOf } from "./rules.js";
 
 const MOST = 50;
 const PLACES = 100;
@@ -54,7 +54,17 @@ export function question(rules, { known, now }) {
 export const needsPlaces = (rules) => rules.some((rule) => isOfGitHub(rule) && rule.where.repositories === null && whoseOf(rule) !== "mine" && rule.when.kind !== "requested");
 
 const KINDS = "[OWNER, COLLABORATOR, ORGANIZATION_MEMBER]";
-export const questionPlaces = () => `query { viewer { login repositories(first: ${PLACES}, isArchived: false, affiliations: ${KINDS}, ownerAffiliations: ${KINDS}, orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { nameWithOwner } } } }`;
+export const questionPlaces = () => `query { viewer { login repositories(first: ${PLACES}, isArchived: false, affiliations: ${KINDS}, ownerAffiliations: ${KINDS}, orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { nameWithOwner isPrivate } } } }`;
+/** So many repositories are asked for their labels, and so many labels each. */
+export const MOST_ASKED = 20;
+const LABELS = 100;
+export function questionLabels(names) {
+  const one = (full, i) => {
+    const [owner, name] = plain(isPlace(full), full).split("/");
+    return `r${i}: repository(owner: ${JSON.stringify(owner)}, name: ${JSON.stringify(name)}) { labels(first: ${LABELS}, orderBy: {field: NAME, direction: ASC}) { totalCount nodes { name color } } }`;
+  };
+  return `query { viewer { login } ${names.map(one).join(" ")} }`;
+}
 export const askLine = (query) => ["api", "graphql", "-f", `query=${query}`];
 
 /** Asks for one pull request again. The label is what its owner wrote: it goes beside the question. */
@@ -117,7 +127,30 @@ export function read({ data }) {
   return { me, prs: [...all.values()] };
 }
 
-export const readPlaces = ({ data }) => ({ me: data.viewer.login, places: (data.viewer.repositories?.nodes ?? []).map((one) => one?.nameWithOwner).filter(isPlace) });
+export const readPlaces = ({ data }) => (data.viewer.repositories?.nodes ?? []).filter((one) => isPlace(one?.nameWithOwner)).map((one) => ({ name: one.nameWithOwner, isPrivate: one.isPrivate === true }));
+
+/** Of each repository the `list` of its labels, and whether that `isAll` of them. GitHub writes a
+ * colour without the sign that the app wants; what is no colour is left out. */
+export function readLabels({ data }, names) {
+  const of = ({ name, color }) => ({ name, ...(/^[0-9a-f]{6}$/i.test(color) && { colour: `#${color}` }) });
+  return names.map((name, i) => {
+    const { nodes = [], totalCount = 0 } = data[`r${i}`]?.labels ?? {};
+    return [name, { list: nodes.filter((one) => isLabel(one?.name)).map(of), isAll: totalCount <= nodes.length }];
+  });
+}
+
+/** The labels of several repositories, once by name in any case. Of more than `most` it is those
+ * that most of the repositories have. */
+export function together(lists, most) {
+  const all = new Map();
+  for (const label of lists.flat()) {
+    const key = label.name.toLowerCase();
+    all.set(key, { label: all.get(key)?.label ?? label, n: (all.get(key)?.n ?? 0) + 1 });
+  }
+  const byName = (a, b) => (a.label.name.toLowerCase() < b.label.name.toLowerCase() ? -1 : 1);
+  const some = [...all.values()].sort((a, b) => b.n - a.n || byName(a, b)).slice(0, most).sort(byName);
+  return { list: some.map((one) => one.label), isAll: some.length === all.size };
+}
 
 const FAILED = ["FAILURE", "TIMED_OUT", "CANCELLED", "STARTUP_FAILURE"];
 

@@ -58,7 +58,7 @@ export const isTooLong = (kind, text) => (kind === "send" ? bytes(text) : text.l
 // ---- rules ----
 
 // GitHub's labels are no longer than this, and nothing in one ends a line.
-const isLabel = (label) => typeof label === "string" && label.trim() === label && label.length > 0 && label.length <= 50 && !/[\u0000-\u001f\u007f]/.test(label);
+export const isLabel = (label) => typeof label === "string" && label.trim() === label && label.length > 0 && label.length <= 50 && !/[\u0000-\u001f\u007f]/.test(label);
 
 function problem(step, rule) {
   if (!stepsFor(rule).includes(step.kind)) return "notHere";

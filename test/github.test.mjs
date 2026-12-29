@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { againLine, askLine, beforeLine, labelLine, question, questionPlaces, read, readBefore } from "../github.js";
-import { NOW, ago, answer, approval, before, check, comment, oid, pull, request, rule, stranger, wish } from "./shop.mjs";
+import { againLine, askLine, beforeLine, labelLine, question, questionLabels, questionPlaces, read, readBefore, readLabels, readPlaces, together } from "../github.js";
+import { NOW, ago, answer, approval, before, check, comment, labels, oid, places, pull, request, rule, stranger, wish } from "./shop.mjs";
 
 const ask = (rules, known = ["deniz/shop", "elif/till"]) => question(rules, { known, now: NOW });
 
@@ -115,6 +115,23 @@ test("no line anywhere merges, approves, comments or deletes", async () => {
   assert.deepEqual([...code.matchAll(/mutation/g)].length, 1);
 });
 
-test("the repositories of the person", () => {
-  assert.match(questionPlaces(), /repositories\(first: 100/);
+test("the repositories of the person, and which are private", () => {
+  assert.match(questionPlaces(), /repositories\(first: 100[^]*nameWithOwner isPrivate/);
+  assert.deepEqual(readPlaces(places(["deniz/shop", "x y/z", "elif/till"], "deniz", ["elif/till"])), [{ name: "deniz/shop", isPrivate: false }, { name: "elif/till", isPrivate: true }]);
+});
+
+test("labels: one question for some repositories, with plain names only", () => {
+  const asked = questionLabels(["deniz/shop", "elif/till"]);
+  assert.match(asked, /^query \{ viewer \{ login \} r0: repository\(owner: "deniz", name: "shop"\)/);
+  assert.match(asked, /labels\(first: 100, orderBy: \{field: NAME, direction: ASC\}\) \{ totalCount nodes \{ name color \} \}/);
+  assert.throws(() => questionLabels(['x/y" evil']), /plain/);
+  const got = readLabels(labels(asked, { "deniz/shop": [["ready", "0e8a16"], ["odd", "#12"], ["a\nb", "111111"]] }), ["deniz/shop", "elif/till"]);
+  assert.deepEqual(got, [["deniz/shop", { list: [{ name: "ready", colour: "#0e8a16" }, { name: "odd" }], isAll: true }], ["elif/till", { list: [], isAll: true }]]);
+});
+
+test("labels of several repositories: once by name in any case, the most common ones first when there are too many", () => {
+  const of = (...names) => names.map((name) => ({ name, colour: "#111111" }));
+  assert.deepEqual(together([of("b", "A"), of("a", "c")], 9).list.map((one) => one.name), ["A", "b", "c"]);
+  const { list, isAll } = together([of("a", "b", "z"), of("z")], 2);
+  assert.deepEqual([list.map((one) => one.name), isAll], [["a", "z"], false]);
 });

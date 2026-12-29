@@ -40,3 +40,9 @@ export const rule = (kind, more = {}) => {
     then: then ?? [{ kind: "tell" }], ...rest,
   };
 };
+
+/** The labels of these repositories, `{"deniz/shop": [["ready", "0e8a16"]]}`, for the question that asked. */
+export const labels = (query, all = {}, login = "deniz") => {
+  const asked = [...query.matchAll(/(r\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\)/g)];
+  return { data: { viewer: { login }, ...Object.fromEntries(asked.map(([, as, owner, name]) => { const of = all[`${owner}/${name}`]; return [as, of ? { labels: { totalCount: of.length, nodes: of.slice(0, 100).map(([label, color]) => ({ name: label, color })) } } : null]; })) } };
+};
