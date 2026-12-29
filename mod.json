@@ -11,5 +11,5 @@
   "author": "weavr-dev",
   "home": "https://github.com/weavr-dev/mod-triggers",
   "panel": {"side": "right", "size": 340},
-  "permissions": {"terminals": true, "notify": true, "send": true, "act": true, "run": ["gh"]}
+  "permissions": {"terminals": true, "notify": true, "send": true, "act": true, "run": ["gh"], "logins": true}
 }

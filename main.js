@@ -1,7 +1,9 @@
 // Watches, and does what the rules of its owner say. What a rule is, is in `rules.js`; what counts
 // as an event in `events.js`; what a rule would do in `plan.js`; what GitHub is asked in
-// `github.js`. Everything goes to GitHub through `gh`, which its owner has logged in: this mod
+// `github.js`. Everything goes to GitHub through `gh`, which its owner has logged in, as the login
+// of the rule for which it is: this mod
 // never sees the key. That a rule runs is kept before it runs, so it runs at most once.
+import { inside, isSameLogin, usual } from "./account.js";
 import { TIMES, checksOf, finished, isInTime, isLeftOut, isWhere, look as lookAt, newest, onlyOften, recent, waited } from "./events.js";
 import { againLine, askLine, beforeLine, labelLine, needsPlaces, question, questionPlaces, read, readBefore, readPlaces } from "./github.js";
 import { draw } from "./panel.js";
@@ -13,6 +15,8 @@ const OFTEN = 30000;
 const SELDOM = 300000;
 const RARE = 900000;
 const DAY = 86400000;
+/** So many logins are asked at once. The app lets a mod start eight programs. */
+const LANES = 4;
 /** An agent that got work from a rule begins with it in this time, or it was not for that. */
 const BEGINS = 120000;
 const STARTS = 600000;
@@ -44,15 +48,16 @@ let workspaces = listOf("workspaces");
 
 // ---- what is known ----
 
-/** Whose `gh` is; `null` until GitHub said so. */
-let login = null;
-let places = null;
-let placesAt = 0;
+/** The logins that `gh` has, `{logins, active}`; `null` until it said so. */
+let accounts = null;
+/** Whether that has to be asked again. */
+let isStale = true;
+/** What is known of each of them: `places`, its repositories; `trouble`, why GitHub did not answer
+ * it. Nothing of one is ever used for another. */
+const known = new Map();
+/** Why the logins are not known. */
 let trouble = null;
-let looked = 0;
-let looking = false;
-let isWanted = false;
-let soon = null;
+let cannotKeep = false;
 /** The agents that can be started; `null` where a mod cannot do that. Asked for each time: the app
  * has none to tell for a moment after the mod has started. */
 const agents = () => { try { return weavr.agents(); } catch { return null; } };
@@ -75,7 +80,7 @@ const canStart = () => agents() !== null && may().start !== "no";
 const isActive = (rule) => rule.on && !problems(rule).length && (canStart() || !startsAgent(rule));
 const nameOf = (rule) => rule.name.trim() || words().kinds[rule.when.kind];
 
-const keep = (key, value) => weavr.store.set(key, value).catch(() => { trouble = ["noStore"]; });
+const keep = (key, value) => weavr.store.set(key, value).catch(() => { cannotKeep = true; });
 /** Says whether it was kept: what is not kept may run twice, so it does not run. */
 async function keepMind() {
   const now = JSON.stringify(mind);
@@ -83,10 +88,10 @@ async function keepMind() {
   try {
     await weavr.store.set("mind", mind);
     written = now;
-    if (trouble?.[0] === "noStore") trouble = null;
+    cannotKeep = false;
     return true;
   } catch {
-    trouble = ["noStore"];
+    cannotKeep = true;
     return false;
   }
 }
@@ -101,81 +106,135 @@ function forget(id) {
 }
 const begin = (rule) => ({ ...rule, on: true, stopped: false, since: Date.now() });
 
+// ---- the logins of `gh` ----
+
+function about(login) {
+  if (!known.has(login)) known.set(login, { login, lane: known.size % LANES, places: null, placesAt: 0, trouble: null, isLooking: false, isWanted: false, soon: null });
+  return known.get(login);
+}
+/** For whom a rule works, as `gh` writes it; `undefined` if it has no such login. */
+const loginOf = (rule) => inside(accounts?.logins ?? [], rule.login);
+const isGone = (rule) => accounts !== null && isOfGitHub(rule) && Boolean(rule.login) && !loginOf(rule);
+
+let asking = null;
+/** Which logins there are, asked only when something says that it changed: it goes to GitHub for each. */
+function findAccounts() {
+  if (!isStale) return asking ?? Promise.resolve();
+  isStale = false;
+  const hear = (got) => {
+    [accounts, trouble] = [got, null];
+    for (const [login, of] of known) {
+      if (got.logins.includes(login)) continue;
+      if (of.soon !== null) clearTimeout(of.soon);
+      known.delete(login);
+    }
+  };
+  const fail = (error) => {
+    [isStale, trouble] = [true, wrong(error.message)];
+    throw error;
+  };
+  const mine = weavr.logins().then(hear).catch(fail).finally(() => { if (asking === mine) asking = null; });
+  asking = mine;
+  return mine;
+}
+
 // ---- asking GitHub ----
 
-let last = Promise.resolve();
-/** One after the other: the app does not let a mod ask for many things at once. */
-function gh(args) {
-  const next = last.then(() => weavr.exec("gh", args));
-  last = next.catch(() => {});
+/** The app does not let a mod ask for many things at once, and one that gets no answer must not
+ * hold up the others: each login has its lane, and in a lane it is one after the other. */
+const lanes = Array.from({ length: LANES }, () => Promise.resolve());
+function gh(args, as) {
+  const { lane } = about(as);
+  const next = lanes[lane].then(() => weavr.exec("gh", args, { as }));
+  lanes[lane] = next.catch(() => {});
   return next;
 }
 
-async function ask(line) {
-  const { out, err } = await gh(line);
+/** The answer says whose it is, and only that of the login that was meant is believed. */
+async function ask(line, as) {
+  const { out, err } = await gh(line, as);
   // With a part of the answer missing `gh` fails as well, and still says the rest.
   const answer = out.trim().startsWith("{") ? JSON.parse(out) : {};
-  if (!answer.data?.viewer?.login) throw new Error(err);
+  const by = answer.data?.viewer?.login;
+  if (!by) throw new Error(err);
+  if (!isSameLogin(by, as)) throw new Error("not logged in as this one");
   return answer;
 }
 
 function wrong(said) {
   if (/program .* was not found/i.test(said)) return ["noGh"];
-  if (/auth login|not logged|HTTP 401/i.test(said)) return ["noGhLogin"];
+  if (/auth login|not logged|no such login|HTTP 401/i.test(said)) return ["noGhLogin"];
   if (/rate limit/i.test(said)) return ["limit"];
   if (/error connecting|no such host|dial tcp|timeout|network/i.test(said)) return ["noNet"];
   return ["noAnswer", said.split("\n").find(Boolean) ?? ""];
 }
-
-function belongsTo(name) {
-  if (name === login) return;
-  [login, places, placesAt] = [name, null, 0];
-  if (name) keep("login", name);
+/** What went wrong for one login. If it is none any more, `gh` is asked which there are. */
+function failed(of, error) {
+  of.trouble = wrong(error.message);
+  if (of.trouble[0] === "noGhLogin") isStale = true;
 }
 
-async function lookForPlaces() {
-  const got = readPlaces(await ask(askLine(questionPlaces())));
-  belongsTo(got.me);
-  [places, placesAt] = [got.places, Date.now()];
+async function lookForPlaces(of) {
+  of.places = readPlaces(await ask(askLine(questionPlaces()), of.login)).places;
+  of.placesAt = Date.now();
 }
 
-async function look() {
-  if (looking) return void (isWanted = true);
-  [looking, isWanted] = [true, false];
-  if (soon !== null) clearTimeout(soon);
-  let [again, isOpen] = [false, false];
+const atGitHub = () => (paused ? [] : rules.filter((rule) => isActive(rule) && isOfGitHub(rule)));
+/** Not looked at now, and nobody will. */
+const isIdle = (of) => of.soon === null && !of.isLooking;
+
+let later = null;
+/** Looks for each login that has rules at work, on its own; `isMeant`: for which of them. */
+async function look(isMeant = () => true) {
+  if (later !== null) clearTimeout(later);
+  later = null;
+  // A rule can come to work by a setting of the app, of which nobody tells.
+  if (!atGitHub().length) return void (later = setTimeout(() => look(isIdle), SELDOM));
+  await findAccounts().catch(() => {});
+  const wanted = atGitHub();
+  for (const login of new Set(wanted.map(loginOf).filter(Boolean))) if (isMeant(about(login))) lookAs(about(login));
+  if (trouble) later = setTimeout(() => look(isIdle), SELDOM);
+  // A login that comes back is noticed by `follow` in most cases.
+  else if (wanted.some(isGone)) later = setTimeout(() => { isStale = true; look(isIdle); }, RARE);
+}
+const lookFor = (rule) => look(({ login }) => login === loginOf(rule));
+
+async function lookAs(of) {
+  if (of.isLooking) return void (of.isWanted = true);
+  [of.isLooking, of.isWanted] = [true, false];
+  if (of.soon !== null) clearTimeout(of.soon);
+  of.soon = null;
+  let isOpen = false;
   try {
-    const all = paused ? [] : rules.filter((rule) => isActive(rule) && isOfGitHub(rule));
-    if (!all.length) return;
-    // Only the answer says whose it is. Until then it is asked for whoever it was the last time.
-    const guess = login ?? weavr.store.get("login");
-    const own = all.filter((rule) => rule.login === guess);
-    if (needsPlaces(own) && Date.now() - placesAt > RARE) await lookForPlaces();
-    const answer = await ask(askLine(question(own, { known: places ?? [], now: Date.now() }) ?? "query { viewer { login } }"));
-    const { me, prs } = read(answer);
-    belongsTo(me);
-    [trouble, looked, again] = [trouble?.[0] === "noStore" ? trouble : null, Date.now(), me !== guess];
-    if (again) return;
+    const own = atGitHub().filter((rule) => loginOf(rule) === of.login);
+    if (!own.length) return;
+    if (needsPlaces(own) && Date.now() - of.placesAt > RARE) await lookForPlaces(of);
+    const answer = await ask(askLine(question(own, { known: of.places ?? [], now: Date.now() }) ?? "query { viewer { login } }"), of.login);
+    of.trouble = null;
+    const { prs } = read(answer);
     isOpen = prs.length > 0;
-    await take(own, prs);
+    if (known.get(of.login) === of) await take(own, prs);
   } catch (error) {
-    trouble = wrong(error.message);
-    if (trouble[0] === "noGhLogin") belongsTo(null);
+    failed(of, error);
   } finally {
-    looking = false;
-    soon = setTimeout(look, again || isWanted ? 0 : isOpen && trouble?.[0] !== "limit" ? OFTEN : SELDOM);
+    of.isLooking = false;
+    if (known.get(of.login) === of) of.soon = setTimeout(() => { of.soon = null; look((one) => one === of); }, of.isWanted ? 0 : isOpen && !of.trouble ? OFTEN : SELDOM);
   }
 }
 
 let heard = null;
-/** Any program can change the login. This asks the settings of `gh` on this computer, not GitHub. */
+/** Any program can log in or out. This asks the settings of `gh` on this computer, not GitHub, who
+ * is the active one: that is somebody else then. */
 async function follow() {
-  if (looking || paused || trouble?.[0] === "limit" || !rules.some((rule) => isActive(rule) && isOfGitHub(rule))) return;
-  const said = await gh(["config", "get", "user", "-h", "github.com"]).catch(() => null);
-  const name = said?.code === 0 ? said.out.trim() : "";
-  if (looking || !name || name === heard) return;
+  if (!atGitHub().length && !draft && !trial) return;
+  const said = await weavr.exec("gh", ["config", "get", "user", "-h", "github.com"]).catch(() => null);
+  if (!said) return;
+  const name = said.code === 0 ? said.out.trim() : "";
+  const isNew = name !== (heard ?? accounts?.active ?? "");
   heard = name;
-  if (name !== login) look();
+  if (!isNew) return;
+  isStale = true;
+  look(isIdle);
 }
 
 // ---- events ----
@@ -260,11 +319,16 @@ const context = () => ({ terminals: weavr.terminals(), workspaces, agents: agent
 /** The one way in which something at GitHub is changed. */
 async function change(rule, line) {
   if (!isStill(rule)) return { why: "stopped" };
+  const as = loginOf(rule);
+  if (!as) return { why: "login" };
   try {
-    const { code, err } = await gh(line);
+    const { code, err } = await gh(line, as);
     return code === 0 ? { did: "done" } : { why: "refused", said: err.split("\n").find(Boolean) ?? "" };
-  } catch {
-    return { why: "unsure" };
+  } catch (error) {
+    // Without the login `gh` was not started at all.
+    if (wrong(error.message)[0] !== "noGhLogin") return { why: "unsure" };
+    isStale = true;
+    return { why: "login" };
   }
 }
 
@@ -317,10 +381,16 @@ const DO = {
 
 /** Asked right before: whose login it is, and whether everything is still as the rule wants it. */
 async function askBefore(rule, what, { label: name }, done) {
+  const as = loginOf(rule);
+  if (!as) return { why: "login" };
   let got = null;
-  try { got = readBefore(await ask(beforeLine(rule, what.pr, name))); } catch { return { why: "unasked" }; }
+  try {
+    got = readBefore(await ask(beforeLine(rule, what.pr, name), as));
+  } catch (error) {
+    failed(about(as), error);
+    return { why: wrong(error.message)[0] === "noGhLogin" ? "login" : "unasked" };
+  }
   const why = notNow(rule, what, got, { done, isAgain: checksOf(what.pr) in mind.caused });
-  if (why === "login") look();
   return { why, got };
 }
 
@@ -447,11 +517,13 @@ async function tryOut(rule) {
     return terminal ? with_({ terminal }, wanted.includes(terminal.state)) : show({ isNone: true });
   }
   try {
-    if (needsPlaces([rule]) && !places) await lookForPlaces();
-    const line = question([rule], { known: places ?? [], now: Date.now() - (rule.when.kind === "merged" ? 14 * DAY : 0) });
-    const { me, prs } = line ? read(await ask(askLine(line))) : { me: login, prs: [] };
-    belongsTo(me);
-    if (rule.login !== me) return show({ other: me });
+    await findAccounts();
+    const as = loginOf(rule);
+    if (!as) return show({ isGone: true });
+    const of = about(as);
+    if (needsPlaces([rule]) && !of.places) await lookForPlaces(of);
+    const line = question([rule], { known: of.places ?? [], now: Date.now() - (rule.when.kind === "merged" ? 14 * DAY : 0) });
+    const { prs } = line ? read(await ask(askLine(line), as)) : { prs: [] };
     const found = newest(rule, prs);
     return found ? with_({ pr: found.pr }, found.isEvent, isLeftOut(rule, found.event)) : show({ isNone: true });
   } catch (error) {
@@ -464,17 +536,32 @@ async function tryOut(rule) {
 const edit = (more) => { [draft, isSure] = [{ ...draft, ...more }, false]; };
 const editWhere = (more) => edit({ where: { ...draft.where, ...more } });
 const withKeys = (then) => then.map((step) => ({ ...step, key: `${(number += 1)}` }));
-/** The rule as it would be kept. It stays with the login under which it was made. */
+/** For which login the rule in the form works: the one it has, or that of a new one. */
+const loginOfDraft = () => draft.login ?? (accounts && usual(accounts, weavr.login()));
+/** The rule as it would be kept. */
 function whole() {
   const { isNew: _, then, where, ...rest } = draft;
   const trimmed = { ...where, with: where.with.trim(), without: where.without.trim() };
-  return { ...rest, name: rest.name.trim(), where: trimmed, then: then.map(({ key: __, ...step }) => step), login: isOfGitHub(draft) ? (draft.login ?? login) : null };
+  return { ...rest, name: rest.name.trim(), where: trimmed, then: then.map(({ key: __, ...step }) => step), login: isOfGitHub(draft) ? loginOfDraft() : null };
 }
 
 function open(rule, isNew) {
   [page, draft, find, isSure] = ["edit", { id: `${Date.now()} ${(number += 1)}`, login: null, since: 0, ...rule, isNew, then: withKeys(rule.then) }, "", false];
-  // Whose it is and in which repositories it can be: only GitHub knows.
-  if (!places) lookForPlaces().then(() => { if (trouble?.[0] !== "noStore") trouble = null; }).catch((error) => { trouble = wrong(error.message); });
+  prepare();
+}
+/** For whom it can work and in which repositories: only `gh` and GitHub know. */
+async function prepare() {
+  if (!draft || !isOfGitHub(draft)) return;
+  await findAccounts().catch(() => {});
+  const as = draft && inside(accounts?.logins ?? [], loginOfDraft());
+  if (!as) return;
+  const of = about(as);
+  try {
+    if (!of.places) await lookForPlaces(of);
+    of.trouble = null;
+  } catch (error) {
+    failed(of, error);
+  }
 }
 function toList() {
   [page, draft, trial, isSure] = ["list", null, null, false];
@@ -500,7 +587,9 @@ const does = {
     forget(rule.id);
     keepMind();
     setRules(rules.map((one) => (one.id === rule.id ? (on ? begin(one) : { ...one, on: false, stopped: false }) : one)));
-    if (on) (isOfGitHub(rule) ? look : watch)();
+    if (!on) return;
+    if (isOfGitHub(rule)) lookFor(rule);
+    else watch();
   },
   make: () => { page = "new"; },
   template: (rule) => open(rule, true),
@@ -511,7 +600,14 @@ const does = {
   try: tryOut,
   tryDraft: () => tryOut(whole()),
   name: (name) => edit({ name }),
-  when: (more) => edit({ when: { ...draft.when, ...more } }),
+  account(login) {
+    edit({ login });
+    prepare();
+  },
+  when(more) {
+    edit({ when: { ...draft.when, ...more } });
+    prepare();
+  },
   where: editWhere,
   place(name, isOn) {
     const now = draft.where.repositories ?? [];
@@ -538,7 +634,8 @@ const does = {
     keepMind();
     setRules(rules.some((one) => one.id === rule.id) ? rules.map((one) => (one.id === rule.id ? rule : one)) : [...rules, rule].slice(0, MOST_RULES));
     toList();
-    (isOfGitHub(rule) ? look : watch)();
+    if (isOfGitHub(rule)) lookFor(rule);
+    else watch();
   },
   delete() {
     if (!isSure) return void (isSure = true);
@@ -550,9 +647,15 @@ const does = {
   },
 };
 
+/** What is wrong now, `{login, trouble}`: with a login only where it is not about all of them. */
+function troubles() {
+  const its = new Set([...atGitHub(), ...(draft ? [whole()] : [])].map(loginOf));
+  return [cannotKeep && { trouble: ["noStore"] }, trouble && { trouble }, ...[...known.values()].filter((of) => of.trouble && its.has(of.login))].filter(Boolean);
+}
+
 weavr.view(() =>
   draw({
-    page, rules, paused, log, login, places, trouble, looked, agents: agents() ?? [], terminals: weavr.terminals(), workspaces, find, isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
+    page, rules, paused, log, accounts, isGone, troubles: troubles(), account: draft && loginOfDraft(), places: (draft && known.get(inside(accounts?.logins ?? [], loginOfDraft()))?.places) ?? null, agents: agents() ?? [], terminals: weavr.terminals(), workspaces, find, isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
     draft: draft && { ...draft, problems: problems(whole()) }, canStart: canStart(), isActive, nameOf, may: may(), reason,
     templates: templates(weavr.language, { agent: agents()?.[0]?.id, canStart: canStart() }), words: words(), now: Date.now(),
   }, does));

@@ -10,9 +10,9 @@ const query = (args) => args.find((one) => one.startsWith("query="))?.slice(6) ?
 const kind = (args) => (args[0] === "config" ? "login" : query(args).startsWith("mutation") || args[0] === "run" ? "change" : query(args).includes("pullRequest(number:") ? "before" : query(args).includes("repositories(") ? "places" : "often");
 
 /** `gh` of deniz. `what`: the answers by the kind of question, as values or functions of the app. */
-const gh = (what) => (args, app) => {
-  const all = { login: ok("deniz\n"), often: answer(), places: places(["deniz/shop", "elif/till"]), change: ok("{}"), ...what };
-  const got = typeof all[kind(args)] === "function" ? all[kind(args)](args, app) : all[kind(args)];
+const gh = (what) => (args, app, as) => {
+  const all = { login: ok(`${app.accounts.active}\n`), often: answer(), places: places(["deniz/shop", "elif/till"]), change: ok("{}"), ...what };
+  const got = typeof all[kind(args)] === "function" ? all[kind(args)](args, app, as) : all[kind(args)];
   return got?.data ? ok(got) : got;
 };
 const open = (rules, what = {}, { store = {}, ...more } = {}) => start({ now: NOW, exec: gh(what), store: { rules, login: "deniz", mind: { seen: Object.fromEntries(rules.map((one) => [one.id, {}])) }, ...store }, ...more });
@@ -36,11 +36,24 @@ test("without a rule: what one can begin with, and nobody is asked anything", as
 
 test("nobody is logged in, gh is missing, no answer: said, and the rules stay", async () => {
   const rules = [rule("failed", { name: "Red", where: { whose: "mine" } })];
-  for (const [often, words] of [[fail("To get started with GitHub CLI, please run:  gh auth login"), /`gh` is not logged in/], [() => { throw new Error("the program `gh` was not found"); }, /`gh` is missing/], [fail("HTTP 502: something\nmore"), /GitHub did not answer: HTTP 502: something/], [fail("API rate limit exceeded"), /asked too often/]]) {
+  for (const [often, words] of [[fail("To get started with GitHub CLI, please run:  gh auth login"), /`gh` is not logged in/], [fail("HTTP 502: something\nmore"), /GitHub did not answer: HTTP 502: something/], [fail("API rate limit exceeded"), /asked too often/]]) {
     const app = await open(rules, { often });
     assert.match(app.shows(), words);
     assert.match(app.shows(), /\[x\] Red/);
     fits(app);
+  }
+});
+
+test("`gh` is missing, or did not say its logins: said, and asked again later", async () => {
+  for (const [accounts, words] of [[new Error("the program `gh` was not found"), /`gh` is missing/], [{ logins: [], active: null }, /Rests: `gh` is not logged in as @deniz/]]) {
+    const app = await open([rule("failed", { name: "Red", where: { whose: "mine" } })], {}, { accounts });
+    assert.match(app.shows(), words);
+    assert.match(app.shows(), /\[x\] Red/);
+    fits(app);
+    app.accounts = { logins: ["deniz"], active: "deniz" };
+    await app.pass(310000);
+    assert.doesNotMatch(app.shows(), words);
+    assert.ok(asked(app, "often").length > 0);
   }
 });
 
@@ -149,7 +162,7 @@ test("checks are not started again when it cannot be kept that a rule did it", a
 
 test("nothing is changed when the login, the commit or the approvals are others by then", async () => {
   const node = pull(12, { approvals: twice });
-  for (const [now, words] of [[before(node, { login: "elif" }), /uses another account/], [before(pull(12, { approvals: twice, headRefOid: oid(2) })), /not so any more/], [before(pull(12, { approvals: twice.slice(1) })), /not so any more/], [before(node, { label: null }), /no such label/], [fail("HTTP 502"), /Nothing was done/]]) {
+  for (const [now, words] of [[before(node, { login: "elif" }), /not logged in as this rule's account/], [before(pull(12, { approvals: twice, headRefOid: oid(2) })), /not so any more/], [before(pull(12, { approvals: twice.slice(1) })), /not so any more/], [before(node, { label: null }), /no such label/], [fail("HTTP 502"), /Nothing was done/]]) {
     const app = await open([rule("approvals", { then: label })], { often: answer({ mine: [node] }), before: now });
     assert.deepEqual(changes(app), [], String(words));
     assert.match(app.shows(), words);
@@ -341,22 +354,183 @@ test("many changes at once do not ask too much at once", async () => {
 
 // ---- whose ----
 
-test("another login: its rules rest and say so, and nothing of the first is asked or done", async () => {
-  const node = pull(12, { approvals: twice });
-  const app = await open([rule("approvals", { name: "Full", then: label })], { login: ok("elif\n"), often: answer({ login: "elif", mine: [node] }), before: before(node, { login: "elif" }) });
-  assert.deepEqual(changes(app), []);
-  assert.match(app.shows(), /Rests: made for @deniz, and `gh` uses @elif now/);
-  assert.match(app.shows(), /@elif/);
+const two = { accounts: { logins: ["deniz", "elif"], active: "deniz" } };
+const byLogin = (of) => (args, app, as) => of[as];
+const askedAs = (app, as) => app.as.filter(([first, login]) => first === "api" && login === as).length;
+
+test("rules of two logins work side by side, each with its own answers and none with the other's", async () => {
+  const [mine, theirs] = [pull(12, { wishes: [wish("w", 1, "can")] }), pull(21, { by: "elif", repository: "elif/till", wishes: [wish("v", 1, "can")] })];
+  const app = await open([rule("changes", { name: "Of deniz" }), rule("changes", { name: "Of elif", login: "elif" })], { often: byLogin({ deniz: answer({ mine: [mine] }), elif: answer({ login: "elif", mine: [theirs] }) }), places: byLogin({ deniz: places(["deniz/shop"]), elif: places(["elif/till"], "elif") }) }, two);
+  await app.pass(9000);
+  assert.deepEqual(app.store.get("log").map((one) => [one.name, one.what]).sort(), [["Of deniz", "deniz/shop #12"], ["Of elif", "elif/till #21"]]);
+  const said = (as) => app.calls.filter(([first]) => first === "gh").map((call, i) => [call, app.as[i][1]]).filter(([, login]) => login === as).map(([call]) => call.join(" ")).join("\n");
+  assert.match(said("deniz"), /repo:deniz\/shop/);
+  assert.match(said("elif"), /repo:elif\/till/);
+  assert.doesNotMatch(said("deniz"), /elif\/till/);
+  assert.doesNotMatch(said("elif"), /deniz\/shop/);
+  // Each card says for whom it works.
+  assert.match(app.shows(), /Of deniz[^]*@deniz[^]*Of elif[^]*@elif/);
   fits(app);
 });
 
-test("the login changes while a rule is at work: the next step is not done", async () => {
+test("one question for each login and look, and which logins there are is asked once", async () => {
+  const app = await open([rule("failed", { where: { whose: "mine" } }), rule("changes", { where: { whose: "mine" } }), rule("failed", { login: "elif", where: { whose: "mine" } })], { often: (args, app_, as) => answer({ login: as, mine: [pull(12, { by: as })] }) }, two);
+  await app.pass(61000);
+  assert.deepEqual([askedAs(app, "deniz"), askedAs(app, "elif"), app.of("logins").length], [3, 3, 1]);
+  await app.pass(3600000);
+  assert.equal(app.of("logins").length, 1);
+});
+
+test("whatever is asked or changed goes as the login of the rule, also when `gh` uses another one", async () => {
+  const node = pull(12, { by: "elif", approvals: [approval("deniz", 5), approval("can", 3)] });
+  const app = await open([rule("approvals", { login: "Elif", then: [...label, { kind: "tell" }] })], { often: answer({ login: "elif", mine: [node] }), places: places(["deniz/shop"], "elif"), before: before(node, { login: "elif" }) }, two);
+  assert.equal(changes(app).length, 1);
+  assert.match(app.shows(), /Add a label · done/);
+  await app.pass(31000);
+  assert.deepEqual([...new Set(app.as.map((one) => one.join(" ")))].sort(), ["api elif", "config "]);
+});
+
+test("`gh` uses another login by itself: that changes nothing for the rules of the first", async () => {
+  const wishes = [wish("a")];
+  const app = await open([rule("changes")], { often: () => answer({ mine: [pull(12, { wishes: [...wishes] })] }) }, two);
+  app.accounts = { ...two.accounts, active: "elif" };
+  wishes.push(wish("b", 0));
+  await app.pass(65000);
+  assert.deepEqual([app.of("notify").length, askedAs(app, "elif")], [2, 0]);
+  assert.doesNotMatch(app.shows(), /Rests/);
+});
+
+test("an answer of another viewer than the rule's login is not believed, and the others go on", async () => {
+  const [mine, theirs] = [pull(12, { wishes: [wish("w")] }), pull(21, { wishes: [wish("v")] })];
+  const app = await open([rule("changes", { login: "elif" }), rule("changes")], { often: byLogin({ deniz: answer({ mine: [mine] }), elif: answer({ login: "deniz", mine: [theirs] }) }), places: (args, app_, as) => places([], as) }, two);
+  assert.deepEqual(app.of("notify").map(([title]) => title), ["Changes wanted: deniz/shop #12"]);
+  assert.match(app.shows(), /@elif: `gh` is not logged in/);
+  assert.doesNotMatch(app.shows(), /@deniz: `gh`/);
+});
+
+test("right before a change an answer of another viewer stops it", async () => {
   const node = pull(12, { approvals: twice });
   const [mine, theirs] = [before(node), before(node, { login: "elif" })];
   let n = 0;
   const app = await open([rule("approvals", { then: [...label, { kind: "add", label: "ready" }] })], { often: answer({ mine: [node] }), before: () => ((n += 1) === 1 ? mine : theirs) });
   assert.equal(changes(app).length, 1);
-  assert.match(app.shows(), /uses another account/);
+  assert.match(app.shows(), /not logged in as this rule's account/);
+});
+
+test("`gh` has lost a login: its rules rest and say so, the others go on, and they wake when it is back", async () => {
+  const wishes = { deniz: [], elif: [] };
+  const often = (args, app, as) => answer({ login: as, mine: [pull(12, { by: as, wishes: [...wishes[as]] })] });
+  const app = await open([rule("changes", { name: "Of elif", login: "elif" }), rule("changes", { name: "Of deniz" })], { often, places: (args, app_, as) => places(["deniz/shop"], as) }, { accounts: { logins: ["deniz"], active: "deniz" } });
+  assert.match(app.shows(), /Rests: `gh` is not logged in as @elif/);
+  fits(app);
+  wishes.deniz.push(wish("w", 0, "can"));
+  await app.pass(31000);
+  assert.deepEqual([app.of("notify").length, askedAs(app, "elif")], [1, 0]);
+  app.accounts = { logins: ["deniz", "elif"], active: "elif" };
+  await app.pass(31000);
+  assert.doesNotMatch(app.shows(), /Rests/);
+  assert.ok(askedAs(app, "elif") > 0);
+  wishes.elif.push(wish("v", -1.2, "can"));
+  await app.pass(31000);
+  assert.equal(app.of("notify").length, 2);
+});
+
+test("a login is gone while its rules are at work: nothing of it stays, and it is not asked for again and again", async () => {
+  const app = await open([rule("failed", { login: "elif", where: { whose: "mine" } }), rule("failed", { where: { whose: "mine" } })], { often: (args, app_, as) => answer({ login: as, mine: [pull(12, { by: as })] }) }, two);
+  app.accounts = { logins: ["deniz"], active: "deniz" };
+  await app.pass(3600000);
+  assert.match(app.shows(), /Rests: `gh` is not logged in as @elif/);
+  assert.ok(app.of("logins").length <= 8, String(app.of("logins").length));
+  assert.ok(askedAs(app, "deniz") > 100);
+});
+
+test("a login that gets no answer, or was asked too often, stops no other", async () => {
+  for (const [often, words] of [[() => new Promise(() => {}), null], [fail("API rate limit exceeded"), /@elif: GitHub was asked too often/]]) {
+    const app = await open([rule("failed", { login: "elif", where: { whose: "mine" } }), rule("failed", { where: { whose: "mine" } })], { often: (args, app_, as) => (as === "elif" ? (typeof often === "function" ? often() : often) : answer({ mine: [pull(12)] })) }, two);
+    await app.pass(61000);
+    assert.deepEqual([askedAs(app, "deniz"), askedAs(app, "elif")], [3, 1]);
+    if (words) assert.match(app.shows(), words);
+    assert.doesNotMatch(app.shows(), /@deniz: /);
+    fits(app);
+  }
+});
+
+test("many logins do not ask too much at once", async () => {
+  const logins = Array.from({ length: 12 }, (_, i) => `d${i}`);
+  const app = await open(logins.map((login) => rule("failed", { login, where: { whose: "mine" } })), { often: (args, app_, as) => new Promise((done) => setImmediate(() => done(ok(answer({ login: as }))))) }, { accounts: { logins, active: "d0" } });
+  await app.settle();
+  await app.settle();
+  assert.deepEqual(logins.map((login) => askedAs(app, login)), logins.map(() => 1));
+  assert.doesNotMatch(app.shows(), /at once/);
+});
+
+test("the same event for rules of two logins is one of each", async () => {
+  const node = pull(12, { by: "can", wishes: [wish("w", 1, "ada")] });
+  const app = await open([rule("changes", { name: "A" }), rule("changes", { name: "B", login: "elif" })], { often: (args, app_, as) => answer({ login: as, theirs: [node] }), places: (args, app_, as) => places(["deniz/shop"], as) }, two);
+  assert.deepEqual(app.store.get("log").map((one) => one.name).sort(), ["A", "B"]);
+});
+
+test("a new rule is for the account that Weavr uses if `gh` has it, else for the active one, and one can choose", async () => {
+  const make = async (more) => {
+    const app = await open([], { places: (args, app_, as) => places([`${as}/shop`], as), often: (args, app_, as) => answer({ login: as }) }, more);
+    await app.press("New rule").catch(() => {});
+    await app.press("Empty rule");
+    await app.choose("add", "tell");
+    return app;
+  };
+  const account = (app) => app.parts("choice").find((one) => one.id === "account");
+  const logins = ["deniz", "elif"];
+  assert.equal(account(await make({ ...two, login: "Elif" })).value, "elif");
+  assert.equal(account(await make({ accounts: { logins, active: "elif" }, login: "can" })).value, "elif");
+  assert.equal(account(await make({ ...two, login: null })).value, "deniz");
+  const one = await make({ login: "can" });
+  assert.equal(account(one), undefined);
+  await one.press("Save and turn on");
+  assert.equal(one.store.get("rules")[0].login, "deniz");
+  const app = await make(two);
+  fits(app);
+  assert.deepEqual(account(app).choices.map((choice) => choice.id), logins);
+  await app.choose("account", "elif");
+  await app.press("Save and turn on");
+  assert.equal(app.store.get("rules")[0].login, "elif");
+  assert.ok(askedAs(app, "elif") > 0);
+});
+
+test("the form of a rule whose login is gone still names it, and offers the others", async () => {
+  const app = await open([rule("failed", { login: "can", name: "Red" })]);
+  await app.press("Change");
+  const account = app.parts("choice").find((one) => one.id === "account");
+  assert.deepEqual([account.value, account.choices.map((one) => one.id)], ["can", ["can", "deniz"]]);
+  fits(app);
+  await app.press("Save and turn on");
+  assert.equal(app.store.get("rules")[0].login, "can");
+});
+
+// ---- what an earlier version kept ----
+
+/** As version 1.3.0 left it: rules of two logins, of which `gh` used deniz, and what had happened. */
+const of130 = () => ({
+  login: "deniz", paused: false, workspaces: ["shop"],
+  rules: [
+    { id: "1766740000000 1", name: "Mine", on: true, login: "deniz", since: NOW - 7200000, stopped: false, when: { kind: "changes", count: 2, minutes: 5 }, where: { repositories: ["deniz/shop"], whose: "mine", with: "ready", without: "", workspace: null, strangers: false }, then: [{ kind: "send", workspace: null, text: "Look at {address}", to: { id: "web", name: "web", workspace: "shop" } }, { kind: "tell" }] },
+    { id: "1766740000000 2", name: "Rested", on: true, login: "elif", since: NOW - 7200000, stopped: false, when: { kind: "changes", count: 2, minutes: 5 }, where: { repositories: null, whose: "both", with: "", without: "", workspace: null, strangers: false }, then: [{ kind: "tell" }] },
+  ],
+  mind: { seen: { "1766740000000 1": { "deniz/shop#12 changes old": NOW - 3600000 } }, times: { "1766740000000 1": [NOW - 600000] }, caused: {}, given: {}, left: { "1766740000000 1": 2 } },
+  log: [{ id: "1766740000000 9", at: NOW - 600000, name: "Mine", kind: "changes", what: "deniz/shop #12", address: "https://github.com/deniz/shop/pull/12", steps: [{ kind: "send", why: "notFree" }, { kind: "tell" }] }],
+});
+
+test("what 1.3.0 kept goes on: nothing runs twice, what is new runs, and a rule that rested wakes with what comes next", async () => {
+  const wishes = { deniz: [wish("old", 11, "can")], elif: [wish("there", 1, "can")] };
+  const often = (args, app_, as) => answer({ login: as, mine: [pull(as === "elif" ? 21 : 12, { by: as, labels: ["Ready"], wishes: [...wishes[as]] })] });
+  const app = await start({ now: NOW, store: of130(), exec: gh({ often, places: (args, app_, as) => places([], as) }), terminals: [terminal("web", "done")], ...two });
+  assert.deepEqual([app.of("send"), app.of("notify")], [[], []]);
+  for (const words of [/\[x\] Mine/, /\[x\] Rested/, /2 from people outside/, /deniz\/shop #12/, /Nobody said yes/]) assert.match(app.shows(), words);
+  fits(app);
+  wishes.deniz.push(wish("new", 0, "can"));
+  wishes.elif.push(wish("next", 0, "can"));
+  await app.pass(40000);
+  assert.deepEqual([app.of("send").map(([id]) => id), app.of("notify").flat().join(" ").match(/#\d+/g).sort()], [["web"], ["#12", "#21"]]);
+  assert.deepEqual(app.store.get("rules").map((one) => one.login), ["deniz", "elif"]);
 });
 
 // ---- pausing ----
@@ -689,7 +863,7 @@ test("a rule is deleted with two presses, and its memory with it", async () => {
 });
 
 test("changing a rule of another login keeps whose it is", async () => {
-  const app = await open([rule("failed", { name: "Red", login: "elif" })], { often: answer() });
+  const app = await open([rule("failed", { name: "Red", login: "elif" })], { often: (args, app_, as) => answer({ login: as }) }, two);
   await app.press("Change");
   await app.type("name of " + app.store.get("rules")[0].id, "Redder");
   await app.press("Save and turn on");
@@ -707,11 +881,17 @@ test("trying shows what it would do for the newest that fits, and does nothing",
   assert.match(app.shows(), /\[ \] Red/);
 });
 
-test("trying a rule of another login shows nothing of this one", async () => {
-  const app = await open([rule("failed", { name: "Red", on: false, login: "elif" })], { often: answer({ mine: [pull(12)] }) });
+test("trying a rule asks as its own login, and says when `gh` has it no more", async () => {
+  const often = (args, app_, as) => answer({ login: as, mine: [pull(as === "elif" ? 21 : 12, { by: as })] });
+  const of = [rule("failed", { name: "Red", on: false, login: "elif", where: { whose: "mine" } })];
+  const app = await open(of, { often }, two);
   await app.press("Try");
-  assert.match(app.shows(), /made for @elif/);
-  assert.doesNotMatch(app.shows(), /deniz\/shop/);
+  assert.match(app.shows(), /deniz\/shop #21/);
+  assert.equal(askedAs(app, "deniz"), 0);
+  const gone = await open(of, { often });
+  await gone.press("Try");
+  assert.match(gone.shows(), /not logged in as @elif/);
+  assert.doesNotMatch(gone.shows(), /deniz\/shop/);
 });
 
 test("what happened: the last fifty, each opens its page", async () => {

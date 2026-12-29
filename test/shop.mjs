@@ -27,7 +27,8 @@ export const stranger = { by: "somebody", isCrossRepository: true, authorAssocia
 const found = (nodes = []) => ({ nodes });
 export const answer = ({ login = "deniz", ...lists } = {}) => ({ data: { viewer: { login }, ...Object.fromEntries(Object.entries(lists).map(([name, nodes]) => [name, found(nodes)])) } });
 export const before = (node, { login = "deniz", label = { id: "LA_1", name: "CI:full" } } = {}) => ({ data: { viewer: { login }, repository: { label, pullRequest: node } } });
-export const places = (names, login = "deniz") => ({ data: { viewer: { login, repositories: { nodes: names.map((nameWithOwner) => ({ nameWithOwner })) } } } });
+/** `hidden`: those of them that are private. */
+export const places = (names, login = "deniz", hidden = []) => ({ data: { viewer: { login, repositories: { nodes: names.map((nameWithOwner) => ({ nameWithOwner, isPrivate: hidden.includes(nameWithOwner) })) } } } });
 
 let made = 0;
 /** A rule as it is kept. */

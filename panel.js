@@ -1,4 +1,5 @@
 // What the panel shows. It is given what is known and what a press does, and keeps nothing itself.
+import { isSameLogin } from "./account.js";
 import { chosen } from "./plan.js";
 import { MOST_STEPS, doesMore, givesLine, isEither, isOfGitHub, OF_AGENTS, OF_GITHUB, startsAgent, stepsFor, whoseOf } from "./rules.js";
 
@@ -39,14 +40,17 @@ function whereOf(rule, words) {
   return [["requested", "comment"].includes(rule.when.kind) ? null : words.whose[whoseOf(rule)], place, has && `+ ${has}`, without && `− ${without}`].filter(Boolean).join(" · ");
 }
 
+/** Whether it has to be said for whom each rule works. */
+const hasSeveral = ({ accounts, rules }) => new Set([...(accounts?.logins ?? []), ...rules.map((rule) => rule.login).filter(Boolean)].map((login) => login.toLowerCase())).size > 1;
+
 // ---- the rules ----
 
 function status(rule, state) {
-  const { words, login, canStart, left } = state;
+  const { words, isGone, canStart, left } = state;
   return [
     Boolean(rule.stopped) && note("pause", "danger", words.tired),
     !canStart && startsAgent(rule) && note("pause", "warning", words.noStart),
-    rule.on && rule.login && login && rule.login !== login && note("pause", "warning", words.rests(rule.login, login)),
+    rule.on && isGone(rule) && note("pause", "warning", words.rests(rule.login)),
     left[rule.id] > 0 && small(words.keptOut(left[rule.id])),
   ];
 }
@@ -59,6 +63,7 @@ function card(rule, state, does) {
     status(rule, state),
     Boolean(rule.name || words.exactly[rule.when.kind]) && ui.text(whenOf(rule, words), { size: 12, cut: true, colour: isActive(rule) && !paused ? "text" : "muted" }),
     small(whereOf(rule, words), { cut: true }),
+    hasSeveral(state) && Boolean(rule.login) && ui.row({ gap: 7 }, ui.icon("people", { size: 12 }), small(`@${rule.login}`, { cut: true })),
     ui.row({ gap: 7, align: "start" }, ui.icon("right", { size: 12 }), small(rule.then.map((step) => (step.to ? words.whoFor(step.to.name) : words.steps[isEither(step) ? "either" : step.kind])).join(" → "), { grow: true })),
     ui.row({ gap: 6, wrap: true }, ui.button(words.change, () => does.edit(rule)), ui.button(words.try, () => does.try(rule))),
   );
@@ -70,14 +75,14 @@ const beginnings = ({ templates, words }, does) => [
 ];
 
 function listPage(state, does) {
-  const { rules, log, words, paused, trouble, isActive, isFull, may } = state;
+  const { rules, log, words, paused, troubles, isActive, isFull, may } = state;
   if (!rules.length) return [ui.text(words.intro, { colour: "muted" }), beginnings(state, does)];
   const active = rules.filter(isActive);
   return [
     ui.row({ gap: 6, wrap: true }, ui.button(paused ? words.goOn : words.pause, does.pause, { main: paused })),
     paused && note("pause", "warning", words.paused),
     !paused && !active.length && small(words.noneOn),
-    !paused && active.length > 0 && !log.length && !trouble && note("check", "muted", words.calm),
+    !paused && active.length > 0 && !log.length && !troubles.length && note("check", "muted", words.calm),
     active.some(givesLine) && small(words.lines[may.lines] ?? words.lines.unknown),
     active.some(startsAgent) && may.start !== "unseen" && small(words.startsAsk),
     // One that turned itself off needs somebody to look at it.
@@ -114,6 +119,15 @@ const newPage = (state, does) => [top(state.words.make, state.words, does), smal
 
 // ---- one of them ----
 
+/** For whom it works, asked only where there is something to choose. */
+function whom({ account, accounts, words: { form } }, does) {
+  const logins = accounts?.logins ?? [];
+  const all = [...new Set([...(account && !logins.some((one) => isSameLogin(one, account)) ? [account] : []), ...logins])];
+  if (all.length < 2) return null;
+  const value = all.find((one) => isSameLogin(one, account));
+  return choice("account", form.account, value, all.map((id) => ({ id, title: `@${id}`, ...(!logins.includes(id) && { about: form.notInGh }) })), does.account);
+}
+
 function repositories(draft, state, does) {
   const { words, places, find } = state;
   const chosen = draft.where.repositories;
@@ -139,6 +153,7 @@ function where(draft, state, does) {
     return choice("workspace", form.workspace, at.workspace ?? ALL, [{ id: ALL, title: words.everywhere }, ...names.map((name) => ({ id: name, title: name }))], (id) => does.where({ workspace: id === ALL ? null : id }));
   }
   return [
+    whom(state, does),
     !["requested", "comment"].includes(draft.when.kind) && choice("whose", form.whose, at.whose, Object.entries(words.whose).map(([id, name]) => ({ id, title: name })), (whose) => does.where({ whose })),
     repositories(draft, state, does),
     ui.field(`with ${draft.id}`, { label: form.with, hint: form.with, value: at.with, change: (text) => does.where({ with: text }) }),
@@ -235,13 +250,13 @@ function would(step, { words, reason, agents }) {
 
 function trialPage(state, does) {
   const { trial, words, nameOf } = state;
-  const { rule, isAsking, isNone, other, trouble, what, isEvent, isLeft, steps } = trial;
+  const { rule, isAsking, isNone, isGone, trouble, what, isEvent, isLeft, steps } = trial;
   return [
     top(words.trial.title, words, does),
     ui.row({ gap: 7 }, sign(rule.when.kind), ui.text(nameOf(rule), { weight: "bold", cut: true, grow: true })),
     Boolean(isAsking) && note("clock", "muted", words.trial.asking),
     Boolean(trouble) && note("cross", "warning", troubleOf(trouble, words)),
-    Boolean(other) && note("pause", "warning", words.rests(rule.login, other)),
+    Boolean(isGone) && note("pause", "warning", words.rests(rule.login)),
     Boolean(isNone) && note("find", "muted", isOfGitHub(rule) ? words.trial.none : words.trial.noAgent),
     Boolean(what) && [
       small(words.trial.with),
@@ -258,11 +273,11 @@ const troubleOf = ([name, said], words) => [words[name], said].filter(Boolean).j
 const PAGES = { list: listPage, new: newPage, edit: editPage, trial: trialPage, log: logPage };
 
 export function draw(state, does) {
-  const { login, trouble, page, words, rules } = state;
+  const { accounts, troubles, page, words, rules } = state;
   return ui.scroll(
     { gap: 10, pad: 12, grow: true },
-    page === "list" && login && rules.some((rule) => rule.login) && ui.row({ gap: 6 }, ui.icon("people", { size: 13 }), ui.text(`@${login}`, { size: 12, cut: true })),
-    trouble && page !== "trial" && note("cross", "warning", troubleOf(trouble, words)),
+    page === "list" && accounts?.logins.length === 1 && !hasSeveral(state) && rules.some((rule) => rule.login) && ui.row({ gap: 6 }, ui.icon("people", { size: 13 }), ui.text(`@${accounts.logins[0]}`, { size: 12, cut: true })),
+    page !== "trial" && troubles.map(({ login, trouble }) => note("cross", "warning", `${login && accounts?.logins.length > 1 ? `@${login}: ` : ""}${troubleOf(trouble, words)}`)),
     PAGES[page](state, does),
   );
 }
