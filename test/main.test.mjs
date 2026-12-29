@@ -456,6 +456,16 @@ test("a login is gone while its rules are at work: nothing of it stays, and it i
   assert.ok(askedAs(app, "deniz") > 100);
 });
 
+test("a login that was gone and is back begins without what was known of it", async () => {
+  const app = await open([rule("failed", { login: "elif" }), rule("failed")], { often: (args, app_, as) => answer({ login: as, mine: [pull(12, { by: as })] }), places: (args, app_, as) => places([`${as}/shop`], as) }, two);
+  assert.equal(asked(app, "places").length, 2);
+  app.accounts = { logins: ["deniz"], active: null };
+  await app.pass(31000);
+  app.accounts = { logins: ["deniz", "elif"], active: "elif" };
+  await app.pass(31000);
+  assert.equal(asked(app, "places").length, 3);
+});
+
 test("a login that gets no answer, or was asked too often, stops no other", async () => {
   for (const [often, words] of [[() => new Promise(() => {}), null], [fail("API rate limit exceeded"), /@elif: GitHub was asked too often/]]) {
     const app = await open([rule("failed", { login: "elif", where: { whose: "mine" } }), rule("failed", { where: { whose: "mine" } })], { often: (args, app_, as) => (as === "elif" ? (typeof often === "function" ? often() : often) : answer({ mine: [pull(12)] })) }, two);
@@ -567,6 +577,18 @@ test("closed in the middle of trying again: nobody knows, so there is no button"
   const next = await start({ now: NOW + 5000, store: Object.fromEntries(app.store), exec: gh(wishedNow()), terminals: [terminal("api", "done")] });
   assert.match(next.shows(), /not certain/);
   assert.ok(!canPress(next, "Try again"));
+});
+
+test("while GitHub is asked again nobody can press twice, and closed then it is not certain", async () => {
+  let isAsking = false;
+  const node = pull(12, { wishes: [wish("w")] });
+  const app = await open([rule("changes", { then: [send()] })], { ...wishedNow(), before: () => { isAsking = true; return new Promise(() => {}); } }, { terminals: [terminal("api", "done")], send: busy });
+  await app.press("Try again");
+  assert.ok(isAsking);
+  assert.ok(!canPress(app, "Try again"));
+  const next = await start({ now: NOW + 5000, store: Object.fromEntries(app.store), exec: gh({ often: answer({ mine: [node] }) }) });
+  assert.ok(!canPress(next, "Try again"));
+  assert.match(next.shows(), /not certain/);
 });
 
 test("a pull request that is over by then is not run, nor one of others or with other labels", async () => {
@@ -731,6 +753,8 @@ test("what a notice says can be changed; empty means the original", async () => 
   const run = async (texts) => (await open([rule("changes")], { often: answer({ mine: [pull(12, { wishes: [wish("w")] })] }) }, { store: { texts } })).of("notify");
   assert.deepEqual(await run({ en: { notices: { changes: "Somebody wants more in {what}, {what}" } } }), [["Somebody wants more in deniz/shop #12, deniz/shop #12", "Changes are wanted"]]);
   for (const texts of [{ en: { notices: { changes: "" } } }, { tr: { notices: { changes: "Bak: {what}" } } }, { en: { notices: { changes: "{title}" } } }]) assert.deepEqual((await run(texts)).map(([title]) => title), ["Changes wanted: deniz/shop #12"]);
+  const turkish = await open([rule("changes")], wishedNow(), { language: "tr", store: { texts: { en: { notices: { changes: "More in {what}" } }, tr: { notices: { changes: "Bak: {what}" } } } } });
+  assert.deepEqual(turkish.of("notify").map(([title]) => title), ["Bak: deniz/shop #12"]);
   const app = await open([rule("changes", { on: false })]);
   await app.press("Ready texts");
   await app.choose("ready kind", "changes");
@@ -1158,8 +1182,9 @@ test("labels are picked: those of the chosen repositories, or of all, once by na
   assert.match(app.shows(), /Not with the label “till only”/);
   assert.doesNotMatch(app.shows(), /[+−] /);
   fits(app);
-  // Folded unless one is set.
+  // Folded unless one is set. A label may be new since the last time.
   await app.press("Change");
+  assert.equal(asked(app, "labels").length, 2);
   assert.equal(choiceBy(app, "with").value, "label ready");
   await app.choose("with", "none");
   assert.equal(choiceBy(app, "with").value, "none");
@@ -1288,6 +1313,9 @@ test("trying a rule asks as its own login, and says when `gh` has it no more", a
   const app = await open(of, { often }, two);
   await app.press("Try");
   assert.match(app.shows(), /deniz\/shop #21/);
+  const others = await open([rule("failed", { on: false, login: "elif", where: { whose: "others" } })], { often: (args, app_, as) => answer({ login: as, theirs: /repo:elif\/shop/.test(query(args)) ? [pull(21)] : [] }), places: (args, app_, as) => places([`${as}/shop`], as) }, two);
+  await others.press("Try");
+  assert.match(others.shows(), /deniz\/shop #21/);
   assert.equal(askedAs(app, "deniz"), 0);
   const gone = await open(of, { often });
   await gone.press("Try");
