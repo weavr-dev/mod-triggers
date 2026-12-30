@@ -6,7 +6,7 @@
     "en": "Rules you make yourself: when something happens to a pull request or an agent, start an agent with a task, give one a line, set a label, run failed checks again, or tell you. It never merges and never approves.",
     "tr": "Kendi yazdığın kurallar: bir pull request'te ya da ajanda bir şey olunca görev vererek ajan başlat, çalışan ajana bir satır ver, etiket koy, kalan kontrolleri yeniden çalıştır ya da haber ver. Hiçbir zaman birleştirmez ve onaylamaz."
   },
-  "version": "1.5.0",
+  "version": "1.6.0",
   "needs": "1.0.51",
   "author": "weavr-dev",
   "home": "https://github.com/weavr-dev/mod-triggers",

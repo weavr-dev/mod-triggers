@@ -9,7 +9,8 @@ import { TIMES, checksOf, finished, isInTime, isLeftOut, isPlaceOf, isWhere, loo
 import { MOST_ASKED, againLine, askLine, beforeLine, labelLine, needsPlaces, question, questionLabels, questionPlaces, read, readBefore, readLabels, readPlaces, together } from "./github.js";
 import { draw } from "./panel.js";
 import { notNow, plan } from "./plan.js";
-import { EMPTY, isAtGitHub, isEither, isOfGitHub, isPlace, isRule, labelsIn, problems, startsAgent } from "./rules.js";
+import { EMPTY, isAtGitHub, isEither, isOfGitHub, isPlace, isRule, isUnseen, labelsIn, problems, startsAgent } from "./rules.js";
+import { MOST_RULES, asText, fromText, whyNotOut } from "./share.js";
 import { ORIGINALS, noticeProblem, own, ownNotice, readyText, templates, textProblem } from "./texts.js";
 import { WORDS } from "./words.js";
 
@@ -25,11 +26,10 @@ const STARTS = 600000;
 /** The app shows one notice of a mod in three seconds. */
 const BETWEEN_NOTICES = 4000;
 const LOG = 50;
-const MOST_RULES = 30;
 /** So many are named in one notice. */
 const MOST_NAMED = 3;
 /** Nobody has to hear of these: the person did it, or it settled itself. */
-const QUIET = ["saidNo", "stopped", "over", "gone", "labels"];
+const QUIET = ["yes", "saidNo", "stopped", "over", "gone", "labels"];
 
 const language = () => (weavr.language in WORDS ? weavr.language : "en");
 const words = () => WORDS[language()];
@@ -81,6 +81,11 @@ let trial = null;
  * anything was written. A field keeps its text for as long as it has the same number, `n`. */
 let ready = null;
 let number = 0;
+/** What goes out: `ids` of the rules, and whether it `isCopied`. */
+let out = null;
+/** What somebody else wrote: `got` from it, `not`: the places of rules that are not wanted, and what
+ * the person chose for them, `login` and `agent`. Nothing of it is a rule yet. */
+let incoming = null;
 
 /** What the app lets this mod do now, `start` and `lines`, each `no`, `asks` or `unseen`. An app
  * that does not say it gives nothing here. */
@@ -425,6 +430,7 @@ function begun(rule, what, entry = { id: `${Date.now()} ${(number += 1)}`, at: D
   };
   const end = (at, result) => {
     say(at, result);
+    if (result.why === "yes") tell(words().yes.waits(nameOf(rule)), entry.what);
     if (!QUIET.includes(result.why)) tell(words().failedRule(nameOf(rule)), `${entry.what}: ${reason(result)}`);
   };
   return { say, end };
@@ -486,14 +492,19 @@ function inTurn(work) {
   return next;
 }
 
-/** `entry`: one that was not finished. What was done in it stays done. */
-async function run(rule, what, entry) {
+/** A rule that somebody else wrote does nothing that nobody sees, from the step at `first` on. */
+const asksFirst = (rule, first) => rule.asks === true && rule.then.slice(first).some((step) => isUnseen(step, may()));
+
+/** `entry`: one that was not finished. What was done in it stays done. `isAgreed`: the person has
+ * seen what it does this time, and said yes. */
+async function run(rule, what, entry, isAgreed = false) {
   const { say, end } = begun(rule, what, entry);
   const first = entry ? doneOf(entry) : 0;
   // If one step cannot be done as it is written, none is.
   const planned = plan({ ...rule, then: rule.then.slice(first) }, what, context());
   const cannot = planned.findIndex((step) => step.why);
   if (cannot >= 0) return end(first + cannot, { kind: planned[cannot].kind, why: planned[cannot].why, place: planned[cannot].workspace });
+  if (!isAgreed && asksFirst(rule, first)) return end(first, { why: "yes" });
   if (!(await keepMind())) return end(first, { why: "noStore" });
 
   const done = rule.then.slice(0, first).map((step) => step.kind);
@@ -501,6 +512,8 @@ async function run(rule, what, entry) {
     const before = isAtGitHub(rule.then[at]) ? await askBefore(rule, what, rule.then[at], done) : {};
     if (before.why) return { why: before.why };
     if (!isStill(rule)) return { why: "stopped" };
+    // The switch of the app can have been turned since.
+    if (!isAgreed && rule.asks === true && isUnseen(rule.then[at], may())) return { why: "yes" };
     // Since then a terminal may have gone, or an agent may have begun with something else.
     const [step] = plan({ ...rule, then: [rule.then[at]] }, what, context());
     if (step.why) return { kind: step.kind, why: step.why, place: step.workspace };
@@ -536,7 +549,7 @@ async function asItIsNow(rule, { event, pr, terminal }, done) {
 }
 
 /** A press does what was not done, once. It counts not as one of the ten times: somebody looks. */
-async function tryAgain(id) {
+async function tryAgain(id, isAgreed = false) {
   const old = log.find((one) => one.id === id);
   const rule = old && toTry(old);
   if (!rule) return;
@@ -549,7 +562,20 @@ async function tryAgain(id) {
   if (!(await keep("log", log))) return end(first, { why: "noStore" });
   const { why, what } = await asItIsNow(rule, old.again, rule.then.slice(0, first).map((step) => step.kind));
   if (why) return end(first, { why });
-  await run(rule, what, entry);
+  await run(rule, what, entry, isAgreed);
+}
+
+/** Whether an entry is looked at before it is done: nobody else would show it. */
+const looksFirst = (entry) => { const rule = toTry(entry); return Boolean(rule) && asksFirst(rule, doneOf(entry)); };
+/** Shows what is left to do in an entry, with every text as an agent would get it. */
+async function lookFirst(entry) {
+  const rule = toTry(entry);
+  const mine = { rule, from: page, entry: entry.id, isAsking: true };
+  [page, trial] = ["trial", mine];
+  const first = doneOf(entry);
+  const { why, what } = await asItIsNow(rule, entry.again, rule.then.slice(0, first).map((step) => step.kind));
+  if (trial !== mine) return;
+  trial = { rule, from: mine.from, entry: entry.id, ...(why ? { why } : { what, isEvent: true, steps: plan({ ...rule, then: rule.then.slice(first) }, what, context()) }) };
 }
 
 function tire(rule, what) {
@@ -669,7 +695,30 @@ function labelsNow() {
   return { list, isAsked: Boolean(of.places) && !unasked(of).length, isAll: isAll && names.length <= MOST_ASKED && its.every((one) => one.isAll) };
 }
 function toList() {
-  [page, draft, trial, isSure] = ["list", null, null, false];
+  [page, draft, trial, isSure, out, incoming] = ["list", null, null, false, null, null];
+}
+
+/** What goes out, and which of the rules nobody could take in. */
+function outPage() {
+  const cannot = rules.map((rule) => ({ rule, not: whyNotOut(rule) })).filter(({ not }) => not);
+  const can = rules.filter((rule) => !cannot.some((one) => one.rule === rule));
+  return { can, cannot, chosen: can.filter((rule) => out.ids.includes(rule.id)), isCopied: out.isCopied };
+}
+
+/** The rules that came in and are wanted, as they would be kept, and what is still to choose. */
+function inPage() {
+  const { got, not, n } = incoming;
+  const [logins, there, all] = [accounts?.logins ?? [], agents() ?? [], got?.rules ?? []];
+  const wanted = all.filter((_, i) => !not.includes(i));
+  const login = incoming.login ?? (logins.length === 1 ? logins[0] : null);
+  const agent = incoming.agent ?? (there.length === 1 ? there[0].id : "");
+  const [asksLogin, asksAgent] = [logins.length > 1 && wanted.some(isOfGitHub), there.length > 1 && wanted.some(startsAgent)];
+  const room = MOST_RULES - rules.length;
+  return {
+    n, got, all, not, login, agent, logins, agents: there, asksLogin, asksAgent, room,
+    wanted: wanted.map((rule) => ({ ...rule, login: isOfGitHub(rule) ? login : null, then: rule.then.map((step) => (step.kind === "start" ? { ...step, agent } : step)) })),
+    canTake: wanted.length > 0 && wanted.length <= room && !(asksLogin && !login) && !(asksAgent && !agent),
+  };
 }
 
 const does = {
@@ -689,6 +738,8 @@ const does = {
   },
   turn(rule, on) {
     if (on && !canStart() && startsAgent(rule)) return;
+    // What is missing is chosen in the form.
+    if (on && problems(rule).length) return open(rule, false);
     forget(rule.id);
     keepMind();
     setRules(rules.map((one) => (one.id === rule.id ? (on ? begin(one) : { ...one, on: false, stopped: false }) : one)));
@@ -722,7 +773,38 @@ const does = {
   useReady(text) {
     if (!textProblem(draft.when.kind, text)) setText("ready", draft.when.kind, text === ORIGINALS[language()][draft.when.kind] ? "" : text);
   },
-  again: (id) => { tryAgain(id).catch((error) => console.log(error.message)); },
+  again(id) {
+    const entry = log.find((one) => one.id === id);
+    (looksFirst(entry) ? lookFirst(entry) : tryAgain(id)).catch((error) => console.log(error.message));
+  },
+  agree() {
+    const { entry: id } = trial;
+    toList();
+    tryAgain(id, true).catch((error) => console.log(error.message));
+  },
+  asks: (asks) => edit({ asks }),
+  out(rule) {
+    toList();
+    [page, out] = ["out", { ids: rule ? [rule.id] : rules.map((one) => one.id), isCopied: false }];
+  },
+  outOf: (ids) => { out = { ids, isCopied: false }; },
+  copy() {
+    weavr.copy(asText(outPage().chosen)).then(() => { if (out) out = { ...out, isCopied: true }; }, (error) => console.log(error.message));
+  },
+  incoming() {
+    toList();
+    [page, incoming] = ["in", { got: null, not: [], n: (number += 1) }];
+    findAccounts().catch(() => {});
+  },
+  read(text) { incoming = { ...incoming, got: text.trim() ? fromText(text) : null, not: [] }; },
+  want: (ids) => { incoming = { ...incoming, not: incoming.got.rules.map((_, i) => i).filter((i) => !ids.includes(String(i))) }; },
+  inAs: (more) => { incoming = { ...incoming, ...more }; },
+  take() {
+    const { canTake, wanted } = inPage();
+    if (!canTake) return;
+    setRules([...rules, ...wanted.map((rule) => ({ ...rule, id: `${Date.now()} ${(number += 1)}`, since: 0 }))]);
+    toList();
+  },
   open: (address) => weavr.open(address),
   try: tryOut,
   tryDraft: () => tryOut(whole()),
@@ -790,6 +872,7 @@ weavr.view(() =>
   draw({
     page, rules, paused, log, accounts, isGone, troubles: troubles(), account: draft && loginOfDraft(), places: ofDraft()?.places ?? null, canAsk: Boolean(ofDraft()), agents: agents() ?? [], terminals: weavr.terminals(), workspaces, isMore: draft && isUnfolded(), labels: draft && labelsNow(), isSure, trial, left: mind.left, isFull: rules.length >= MOST_RULES,
     draft: draft && { ...draft, problems: problems(whole()) }, canStart: canStart(), isActive, nameOf, may: may(), reason, canTry: (entry) => Boolean(toTry(entry)),
+    out: page === "out" && outPage(), incoming: page === "in" && inPage(), looksFirst,
     ready: page === "ready" && readyPage(), canBeReady: (text) => text !== readyNow(draft.when.kind) && !textProblem(draft.when.kind, text),
     templates: templates(language(), { agent: agents()?.[0]?.id, canStart: canStart(), text: readyNow }), words: words(), now: Date.now(),
   }, does));

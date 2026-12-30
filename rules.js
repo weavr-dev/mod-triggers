@@ -17,6 +17,9 @@ export const startsAgent = (rule) => rule.then.some((step) => step.kind === "sta
  * `open` and always starts one. */
 export const isEither = (step) => step.kind === "start" && step.open === true;
 export const givesLine = (rule) => rule.then.some((step) => step.kind === "send" || isEither(step));
+/** Whether the step would be done without Weavr showing it to the person first. `may`: what the app
+ * says of itself; one that says nothing may show nothing. */
+export const isUnseen = (step, may) => isAtGitHub(step) || ((step.kind === "send" || isEither(step) || (step.kind === "start" && Boolean(step.to))) && may.lines !== "asks") || (step.kind === "start" && may.start !== "asks");
 export const stepsFor = (rule) => (isOfGitHub(rule) ? STEPS : STEPS.filter((kind) => !AT_GITHUB.includes(kind)));
 /** Nobody asks for one's review of one's own, and a comment is only an event on one's own. */
 export const whoseOf = ({ when: { kind }, where }) => (kind === "requested" ? "others" : kind === "comment" ? "mine" : where.whose);
