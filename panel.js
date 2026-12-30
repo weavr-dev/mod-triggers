@@ -2,11 +2,10 @@
 import { isSameLogin } from "./account.js";
 import { chosen } from "./plan.js";
 import { MOST_STEPS, doesMore, givesLine, isEither, isOfGitHub, OF_AGENTS, OF_GITHUB, startsAgent, stepsFor, whoseOf, asKept, labelsIn } from "./rules.js";
+import { COUNTS, MINUTES } from "./share.js";
 
 /** Nothing is called so. */
 const ALL = "*";
-const COUNTS = [1, 2, 3, 4, 5, 6];
-const MINUTES = [2, 5, 10, 15, 30, 60];
 
 const KINDS = {
   requested: "people", approvals: "check", changes: "comment", failed: "cross", passed: "check", opened: "pull-request", merged: "merged", comment: "comment", finished: "check", waited: "clock",
@@ -57,6 +56,7 @@ function status(rule, state) {
     !canStart && startsAgent(rule) && note("pause", "warning", words.noStart),
     rule.on && isGone(rule) && note("pause", "warning", words.rests(rule.login)),
     left[rule.id] > 0 && small(words.keptOut(left[rule.id])),
+    rule.asks === true && doesMore(rule) && ui.row({ gap: 7, align: "start" }, ui.icon("question", { size: 12 }), small(words.yes.foreign, { grow: true })),
   ];
 }
 
@@ -83,7 +83,8 @@ const beginnings = ({ templates, words }, does) => [
 function listPage(state, does) {
   const { rules, log, words, paused, troubles, isActive, isFull, may } = state;
   const toReady = ui.button(words.ready.title, does.ready);
-  if (!rules.length) return [ui.text(words.intro, { colour: "muted" }), beginnings(state, does), ui.row(toReady)];
+  const toIn = ui.button(words.in.open, does.incoming);
+  if (!rules.length) return [ui.text(words.intro, { colour: "muted" }), beginnings(state, does), ui.row({ gap: 6, wrap: true }, toReady, toIn)];
   const active = rules.filter(isActive);
   return [
     ui.row({ gap: 6, wrap: true }, ui.button(paused ? words.goOn : words.pause, does.pause, { main: paused })),
@@ -94,7 +95,7 @@ function listPage(state, does) {
     active.some(startsAgent) && may.start !== "unseen" && small(words.startsAsk),
     // One that turned itself off needs somebody to look at it.
     [...rules].sort((a, b) => Boolean(b.stopped) - Boolean(a.stopped)).map((rule) => card(rule, state, does)),
-    ui.row({ gap: 6, wrap: true }, !isFull && ui.button(words.make, does.make), toReady),
+    ui.row({ gap: 6, wrap: true }, !isFull && ui.button(words.make, does.make), toReady, ui.button(words.out.open, () => does.out()), toIn),
     log.length > 0 && ui.column({ gap: 7 }, ui.line(), title(words.log.title), log.slice(0, 3).map((one) => happened(one, state, does)), log.length > 3 && ui.row(ui.button(words.log.all, does.log))),
   ];
 }
@@ -104,7 +105,7 @@ function listPage(state, does) {
 function stepLine(step, { words, reason }) {
   const isBad = Boolean(step.why);
   const text = isBad ? reason(step) : step.waits ? words.log.wait : words.log[step.did ?? "next"];
-  const [icon, colour] = isBad ? ["cross", "warning"] : step.waits ? ["clock", "warning"] : step.did ? ["check", "working"] : ["right", "muted"];
+  const [icon, colour] = step.why === "yes" ? ["clock", "warning"] : isBad ? ["cross", "warning"] : step.waits ? ["clock", "warning"] : step.did ? ["check", "working"] : ["right", "muted"];
   return ui.row({ gap: 6, align: "start" }, ui.icon(icon, { size: 11, colour }), small(`${words.steps[step.kind] ?? ""} · ${text}`, { grow: true, colour: isBad ? "text" : "muted" }));
 }
 
@@ -118,12 +119,12 @@ function happened(one, state, does) {
     ),
     small(one.name || words.kinds[one.kind], { cut: true }),
     one.steps.map((step) => stepLine(step, state)),
-    state.canTry(one) && ui.row(ui.button(words.log.again, () => does.again(one.id))),
+    state.canTry(one) && ui.row(ui.button(state.looksFirst(one) ? words.yes.look : words.log.again, () => does.again(one.id))),
   );
 }
 
 const logPage = (state, does) => [top(state.words.log.title, state.words, does), state.log.length ? state.log.map((one) => happened(one, state, does)) : small(state.words.log.none)];
-const newPage = (state, does) => [top(state.words.make, state.words, does), small(state.words.intro), beginnings(state, does)];
+const newPage = (state, does) => [top(state.words.make, state.words, does), small(state.words.intro), beginnings(state, does), ui.row(ui.button(state.words.in.open, does.incoming))];
 
 // ---- one of them ----
 
@@ -290,12 +291,76 @@ function editPage(state, does) {
     ui.column({ gap: 10, order: does.order }, draft.then.map((step, i) => stepForm(step, i, draft, state, does))),
     draft.then.length < MOST_STEPS && ui.choice("add", { label: form.add, choices: steps.map((id) => ({ id, title: nameOfStep(id, words), ...(id in more && { about: more[id] }) })), change: does.add }),
     givesLine(draft) && small(words.lines[may.lines] ?? words.lines.unknown),
+    "asks" in draft && doesMore(draft) && [ui.switch(words.yes.each, draft.asks, does.asks), small(words.yes.eachWhat)],
     startsAgent(draft) && (may.start !== "unseen" ? small(canStart ? words.startsAsk : words.noStart) : draft.then.some(isEither) && small(words.startsUnseen)),
     ui.line(),
     draft.problems.map((name) => note("cross", "warning", words.problems[name])),
     small(form.isNew),
     ui.row({ gap: 6, wrap: true }, ui.button(form.save, does.save, { main: true, off: isOff }), ui.button(words.try, does.tryDraft, { off: isOff })),
-    !draft.isNew && ui.row(ui.button(isSure ? form.deleteReally : form.delete, does.delete, { danger: isSure })),
+    !draft.isNew && ui.row({ gap: 6, wrap: true }, ui.button(words.out.open, () => does.out(draft)), ui.button(isSure ? form.deleteReally : form.delete, does.delete, { danger: isSure })),
+  ];
+}
+
+// ---- rules for others, and those of others ----
+
+const written = (text) => ui.column({ pad: 8, back: "raised", radius: 5 }, ui.text(text, { size: 12, mono: true }));
+/** All that a rule says, with nothing cut or counted. */
+function inFull(rule, words) {
+  const { repositories } = rule.where;
+  return [
+    ui.text(whenOf(rule, words), { size: 12 }),
+    !isOfGitHub(rule) && small(words.everywhere),
+    isOfGitHub(rule) && !["requested", "comment"].includes(rule.when.kind) && small(words.whose[whoseOf(rule)]),
+    isOfGitHub(rule) && (repositories === null ? small(words.all) : repositories.map((name) => small(name))),
+    labelsOf(rule, words).map((said) => small(said)),
+    rule.then.map((step, i) => ui.column(
+      { gap: 4 },
+      ui.text(`${i + 1}. ${words.steps[isEither(step) ? "either" : step.kind]}${step.label ? `: “${step.label}”` : ""}`, { size: 12, weight: "bold" }),
+      Boolean(step.text) && written(step.text),
+    )),
+  ];
+}
+const headOf = (rule, colour, nameOf) => ui.row({ gap: 7 }, sign(rule.when.kind, colour), ui.text(nameOf(rule), { weight: "bold", grow: true, ...(colour === "muted" && { colour }) }));
+const box = (...of) => ui.column({ gap: 6, pad: 9, border: "line", radius: 6 }, ...of);
+const whyNot = ({ why, problem }, words) => (why === "problem" ? words.problems[problem] : words.in.why[why]);
+
+function outPage({ out: { can, cannot, chosen, isCopied }, words, nameOf }, does) {
+  const { out: said } = words;
+  return [
+    top(said.title, words, does),
+    small(said.intro),
+    can.length > 0 && ui.column({ gap: 3 }, small(said.which), ui.choice("export", { label: said.none, many: true, value: chosen.map((rule) => rule.id), choices: can.map((rule) => ({ id: rule.id, title: nameOf(rule) })), change: does.outOf })),
+    cannot.map(({ rule, not }) => note("cross", "warning", `${nameOf(rule)}: ${said.cannot} ${whyNot(not, words)}`)),
+    small(said.goes), small(said.stays),
+    ui.row(ui.button(said.copy, does.copy, { main: true, off: !chosen.length })),
+    isCopied && note("check", "working", said.copied),
+    chosen.length > 0 && [ui.line(), title(said.seen), chosen.map((rule) => box(headOf(rule, "accent", nameOf), inFull(rule, words)))],
+  ];
+}
+
+function inPage({ incoming, words, nameOf }, does) {
+  const { in: said, form } = words;
+  const { n, got, all, not, login, agent, logins, agents, asksLogin, asksAgent, wanted, room, canTake } = incoming;
+  if (!all.length) {
+    return [
+      top(said.title, words, does),
+      small(said.intro),
+      ui.field(`import ${n}`, { wrap: true, label: said.field, hint: said.field, value: "", change: does.read }),
+      Boolean(got) && note("cross", "warning", [got.rule && said.rule(got.rule), whyNot(got, words), said.nothing].filter(Boolean).join(" ")),
+    ];
+  }
+  return [
+    top(said.title, words, does),
+    note("question", "warning", said.careful),
+    small(said.off),
+    ui.column({ gap: 3 }, small(said.which), ui.choice("import", { label: words.out.none, many: true, value: all.map((_, i) => String(i)).filter((id) => !not.includes(Number(id))), choices: all.map((rule, i) => ({ id: String(i), title: nameOf(rule) })), change: does.want })),
+    all.map((rule, i) => box(headOf(rule, not.includes(i) ? "muted" : "accent", nameOf), not.includes(i) && small(said.not), inFull(rule, words))),
+    ui.line(),
+    asksLogin && choice("import account", form.account, login ?? undefined, logins.map((id) => ({ id, title: `@${id}` })), (id) => does.inAs({ login: id })),
+    asksAgent && choice("import agent", form.newAgent, agents.some((one) => one.id === agent) ? agent : undefined, agents.map(({ id, name }) => ({ id, title: name })), (id) => does.inAs({ agent: id })),
+    small(said.target),
+    wanted.length > room && note("cross", "warning", said.room(room)),
+    ui.row(ui.button(said.take(wanted.length), does.take, { main: true, off: !canTake })),
   ];
 }
 
@@ -325,39 +390,41 @@ function readyPage({ ready, words }, does) {
 
 // ---- trying ----
 
-function would(step, { words, reason, agents }) {
-  const { trial } = words;
+function would(step, { words, reason, agents, trial: { entry } }) {
+  const trial = entry ? words.yes.will : words.trial;
   if (step.why) return note("cross", "warning", `${words.steps[step.kind]} · ${reason({ why: step.why, place: step.workspace })}`);
   const said = {
     send: () => trial.send(step.terminal.name), start: () => trial.start(agents.find((one) => one.id === step.agent)?.name ?? step.agent, step.workspace),
     add: () => trial.add(step.label), remove: () => trial.remove(step.label), again: () => trial.again, tell: () => trial.tell,
   }[step.kind]();
-  return ui.column({ gap: 4 }, note(STEPS[step.kind], "text", said), Boolean(step.text) && ui.column({ pad: 8, back: "raised", radius: 5 }, ui.text(step.text, { size: 12, mono: true })));
+  return ui.column({ gap: 4 }, note(STEPS[step.kind], "text", said), Boolean(step.text) && written(step.text));
 }
 
 function trialPage(state, does) {
   const { trial, words, nameOf } = state;
-  const { rule, isAsking, isNone, isGone, trouble, what, isEvent, isLeft, steps } = trial;
+  const { rule, isAsking, isNone, isGone, trouble, what, isEvent, isLeft, steps, entry, why } = trial;
   return [
-    top(words.trial.title, words, does),
+    top(entry ? words.yes.title : words.trial.title, words, does),
     ui.row({ gap: 7 }, sign(rule.when.kind), ui.text(nameOf(rule), { weight: "bold", cut: true, grow: true })),
     Boolean(isAsking) && note("clock", "muted", words.trial.asking),
     Boolean(trouble) && note("cross", "warning", troubleOf(trouble, words)),
     Boolean(isGone) && note("pause", "warning", words.rests(rule.login)),
     Boolean(isNone) && note("find", "muted", isOfGitHub(rule) ? words.trial.none : words.trial.noAgent),
     Boolean(what) && [
-      small(words.trial.with),
+      small(entry ? words.yes.with : words.trial.with),
       ui.column({ gap: 3 }, ui.text(what.pr ? `${what.pr.repository} #${what.pr.number}` : what.terminal.name, { weight: "bold", cut: true }), Boolean(what.pr) && small(what.pr.title, { cut: true })),
       isLeft ? note("people", "warning", words.trial.left) : [!isEvent && small(words.trial.isNot, { colour: "text" }), steps.map((step) => would(step, state))],
     ],
-    !isAsking && ui.text(words.trial.nothing, { colour: "muted" }),
+    Boolean(why) && note("cross", "warning", state.reason({ why })),
+    Boolean(entry) && Boolean(what) && !steps.some((step) => step.why) && ui.row(ui.button(words.yes.do, does.agree, { main: true })),
+    !isAsking && !(entry && what) && ui.text(words.trial.nothing, { colour: "muted" }),
   ];
 }
 
 // ---- all of it ----
 
 const troubleOf = ([name, said], words) => [words[name], said].filter(Boolean).join(" ");
-const PAGES = { ready: readyPage, list: listPage, new: newPage, edit: editPage, trial: trialPage, log: logPage };
+const PAGES = { out: outPage, in: inPage, ready: readyPage, list: listPage, new: newPage, edit: editPage, trial: trialPage, log: logPage };
 
 export function draw(state, does) {
   const { accounts, troubles, page, words, rules } = state;

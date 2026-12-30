@@ -5,7 +5,7 @@ import { isNumber, isPlace } from "./rules.js";
 
 /** The step was surely not done, and a moment later it can be otherwise. A no of the person stays
  * one, and what GitHub refused or nobody knows is not done a second time. */
-const PASSES = ["notFree", "notOpen", "nobody", "noWorkspace", "agentGone", "noStart", "login", "unasked", "noStore"];
+const PASSES = ["notFree", "notOpen", "nobody", "noWorkspace", "agentGone", "noStart", "login", "unasked", "noStore", "yes"];
 /** What the app says when it did nothing for such a reason. What is not known here may have been done. */
 const APP_PASSES = /no such terminal|terminal is gone|no agent in this terminal|wait already|requests at once|was not started|no such workspace|an hour go|an hour are started|mods started are open/i;
 

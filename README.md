@@ -13,6 +13,7 @@ Rules you make yourself: when something happens to a pull request or an agent, d
 - **Try:** see what a rule would do for the newest pull request that fits. Nothing is done.
 - **What happened:** the last 50, with each step and why something was not done. If an agent was only busy, **Try again** does the rest.
 - **Several accounts** side by side: each rule says for which login of `gh` it works.
+- **For others:** give one rule or all of them away as a text, and take in what somebody else gave you.
 - **Your own words:** the ready texts for agents and the notices can be changed.
 - **Pause all** at the top.
 
@@ -77,6 +78,28 @@ Each language of Weavr has its own texts. One that could not be used in a step i
 Each rule works for one login of `gh`. A new one is for the account that Weavr uses, or for the active one of `gh` if it does not have that; if there are several, **GitHub account** in the rule changes it. Rules of all accounts work side by side, whichever is active in `gh`, and the mod never switches the active one. What it learns with one login is not used for another.
 
 If `gh` has a login no more, its rules rest and say so, and the others go on. Log in again with `gh auth login`, and they go on within half a minute.
+
+### Give rules to others, and take theirs
+
+![What came in, rule by rule with every text in full, before it is taken](pictures/import.png)
+
+**Export**, below the list or in a rule, makes one text of the rules you tick. **Copy** puts it on the clipboard: paste it into a chat, or keep it in a file.
+
+| It has | It does not have |
+| --- | --- |
+| The name, the event, the repositories, the labels, the steps, and every text for an agent | Your account, your terminals, workspaces and agents, what has happened, whether the rule is on or asks, and whether it takes people from outside |
+
+The page shows all that goes out. Look whether a name or a text is not for others.
+
+**Import**, below the list, takes such a text. It may stand among other words. You see each rule with every text in full, and choose which ones you take, for which account, and which agent a new one is. Until you press the button nothing is kept. Then:
+
+- **It is off,** whatever the text says. Turn it on when you have read it. If something is missing, that opens the rule.
+- **It asks you before it does anything.** Where Weavr shows you a line or a start itself, that is the question. Otherwise, also with **Lines for agents without asking** turned on, and for labels and checks always, the rule waits in **What happened**: **Look at it** shows what it does this time, with the text as the agent gets it, and **Yes, do it** does it once. A rule that only tells you needs no yes.
+- **Ask me each time** in the rule ends that. Do it only if you would have written the rule so yourself.
+- An agent in the workspace named like the repository gets the work until you choose another one.
+- People from outside are left out until you change that.
+
+A text with anything that this mod does not know is refused as a whole, and the page says why: another field, kind, value or version, a text that is too long, or a sign that cannot be seen, which your agent would read and you would not.
 
 ### Try it first
 
@@ -197,6 +220,7 @@ Fork this repository and enter the address of your fork in the app. Or change th
 | [`events.js`](events.js) | What is an event, only once, no circles, who is from outside |
 | [`account.js`](account.js) | For which login of `gh` a rule works |
 | [`texts.js`](texts.js) | The ready texts, those of the owner, the templates |
+| [`share.js`](share.js) | Rules as a text for others, and what is taken from such a text |
 | [`again.js`](again.js) | What can be tried again, and what is kept for that |
 | [`plan.js`](plan.js) | What a rule would do, and what is checked right before a change |
 | [`github.js`](github.js) | What GitHub is asked, how the answers are read, and the only three lines that change something |

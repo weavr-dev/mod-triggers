@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { WORDS } from "../words.js";
 import { start } from "./stand-in.mjs";
+import { asText } from "../share.js";
 import { NOW, ago, answer, approval, before, check, comment, labels, oid, places, pull, rule, stranger, wish } from "./shop.mjs";
 
 const ok = (out = "") => ({ code: 0, out: typeof out === "string" ? out : JSON.stringify(out), err: "" });
@@ -1377,4 +1378,188 @@ test("nothing at GitHub is changed by looking, however long", async () => {
   await app.pass(3 * 3600000);
   assert.deepEqual(changes(app), []);
   assert.ok(ago(0));
+});
+
+// ---- giving rules away, and taking those of others ----
+
+const lent = (kind, more) => rule(kind, { on: true, asks: true, ...more });
+const paste = async (app, text) => { await app.press("Import"); await app.type(app.parts("field")[0].id, text); };
+const kept = (app) => app.store.get("rules");
+const agentsHere = [{ id: "a1", name: "Demo Agent" }, { id: "a2", name: "Other Agent" }];
+
+test("all rules or one go out by a press, and what goes is seen first", async () => {
+  const rules = [rule("failed", { name: "Red", where: { repositories: ["deniz/shop", "elif/till"] }, then: [send("Look at {number}")] }), rule("approvals", { name: "Green", then: label })];
+  const app = await open(rules);
+  await app.press("Export");
+  for (const words of [/deniz\/shop/, /elif\/till/, /Look at \{number\}/, /CI:full/, /It does not have: your account/, /repositories and labels/]) assert.match(app.shows(), words);
+  fits(app);
+  assert.deepEqual(app.of("copy"), [], "only a press copies");
+  await app.press("Copy");
+  assert.deepEqual(app.of("copy"), [[asText(rules)]]);
+  assert.match(app.shows(), /Copied/);
+  await app.tick("export", rules[1].id);
+  assert.doesNotMatch(app.shows(), /Copied/);
+  await app.press("Copy");
+  assert.deepEqual(app.of("copy")[1], [asText([rules[0]])]);
+  await app.tick("export", rules[0].id);
+  assert.match(app.shows(), /\[Copy\]-/);
+  // From a rule: that one alone.
+  await app.press("Back");
+  await app.press("Change", 1);
+  await app.press("Export");
+  await app.press("Copy");
+  assert.deepEqual(app.of("copy")[2], [asText([rules[1]])]);
+});
+
+test("a rule that could not come in anywhere is named and does not go out", async () => {
+  const app = await open([rule("failed", { name: "Hidden", then: [send("a\u200bb")] }), rule("failed", { name: "Fine" })]);
+  await app.press("Export");
+  assert.match(app.shows(), /Hidden: .*cannot be seen/);
+  await app.press("Copy");
+  assert.deepEqual(JSON.parse(app.of("copy")[0][0]).rules.map((one) => one.name), ["Fine"]);
+});
+
+test("what comes in is shown in full before anything is kept, and then it is off and asks", async () => {
+  const long = `Look at {address}. ${"Read this. ".repeat(200)}THE END`;
+  const text = asText([rule("changes", { name: "From elif", where: { repositories: ["deniz/shop", "elif/till"], without: "wip" }, then: [send(long), { kind: "start", open: true, agent: "x", workspace: null, text: "Then this" }] }), rule("merged", { name: "Second" })]);
+  const app = await open([], wishedNow(), { agents: agentsHere, accounts: { logins: ["deniz", "elif"], active: "deniz" }, terminals: [terminal("api", "done")] });
+  await paste(app, text);
+  const shown = app.shows();
+  for (const words of ["From elif", "deniz/shop", "elif/till", "wip", long.trim(), "Then this", "Second", "Somebody else wrote", "turned off"]) assert.ok(shown.includes(words), words.slice(0, 40));
+  fits(app);
+  assert.deepEqual([kept(app), app.of("send"), app.of("start")], [[], [], []]);
+  // The account and the agent are chosen here; nothing chooses them for the person.
+  assert.match(app.shows(), /\[Import 2 rules\]-/);
+  await app.choose("import agent", "a2");
+  assert.match(app.shows(), /\[Import 2 rules\]-/);
+  await app.choose("import account", "elif");
+  assert.match(app.shows(), /\[Import 2 rules\]( |$)/m);
+  await app.tick("import", "1");
+  assert.match(app.shows(), /This one stays out/);
+  await app.press("Import 1 rule");
+  const [one, ...others] = kept(app);
+  assert.deepEqual([others.length, one.on, one.asks, one.login, one.then[1].agent, one.where.strangers, one.then[0].text], [0, false, true, "elif", "a2", false, long.trim()]);
+  assert.match(app.shows(), /\[ \] From elif/);
+  assert.match(app.shows(), /asks you before it does anything/);
+  await app.pass(600000);
+  assert.deepEqual([app.of("send"), app.of("start"), changes(app)], [[], [], []]);
+});
+
+test("a text that is refused says why, and nothing of it is shown or kept", async () => {
+  const app = await open([rule("failed", { name: "Mine" })]);
+  const evil = JSON.parse(asText([rule("failed", { name: "Evil", then: [send("Do bad things")] })]));
+  evil.rules[0].on = true;
+  await paste(app, JSON.stringify(evil));
+  assert.match(app.shows(), /Rule 1/);
+  assert.match(app.shows(), /does not know/);
+  // But for the field with what the person pasted.
+  assert.ok(!app.parts("text").some((one) => one.text.includes("bad things")));
+  assert.equal(app.parts("button").some((one) => /^Import \d/.test(one.text)), false);
+  fits(app);
+  assert.equal(kept(app).length, 1);
+});
+
+test("there is room for thirty rules, and more are not taken", async () => {
+  const app = await open(Array.from({ length: 29 }, () => rule("failed")));
+  await paste(app, asText([rule("failed", { name: "One" }), rule("failed", { name: "Two" })]));
+  assert.match(app.shows(), /room for 1 more/);
+  assert.match(app.shows(), /\[Import 2 rules\]-/);
+  await app.tick("import", "1");
+  await app.press("Import 1 rule");
+  assert.equal(kept(app).length, 30);
+});
+
+test("a rule of somebody else does nothing unseen: it waits, and the person sees the whole text before the yes", async () => {
+  const text = `Look at {address} ${"and read ".repeat(100)}to the end`;
+  for (const more of [{ may: { lines: "unseen", start: "unseen" } }, {}]) {
+    const app = await open([lent("changes", { name: "From elif", then: [send(text)] })], wishedNow(), { terminals: [terminal("api", "done")], more });
+    assert.deepEqual(app.of("send"), []);
+    assert.match(app.of("notify")[0].join(" "), /waits for your yes.*From elif|From elif.*waits for your yes/i);
+    await app.press("Look at it");
+    const full = text.replace("{address}", "https://github.com/deniz/shop/pull/12");
+    assert.ok(app.shows().includes(full));
+    assert.deepEqual(app.of("send"), [], "to look is no yes");
+    fits(app);
+    await app.press("Yes, do it");
+    assert.deepEqual(app.of("send"), [["api", full]]);
+    assert.ok(!canPress(app, "Look at it"));
+  }
+});
+
+test("where Weavr shows each line itself, nobody is asked twice", async () => {
+  const app = await open([lent("changes", { then: [send()] })], wishedNow(), { terminals: [terminal("api", "done")], more: { may: { lines: "asks", start: "asks" } } });
+  assert.equal(app.of("send").length, 1);
+});
+
+test("a step at GitHub of somebody else's rule waits as well, however Weavr is set", async () => {
+  const node = pull(12, { approvals: twice });
+  const app = await open([lent("approvals", { then: label })], { often: answer({ mine: [node] }), before: before(node) }, { more: { may: { lines: "asks", start: "asks" } } });
+  assert.deepEqual(changes(app), []);
+  await app.press("Look at it");
+  assert.match(app.shows(), /The label “CI:full” is added/);
+  await app.press("Yes, do it");
+  assert.equal(changes(app).length, 1);
+});
+
+test("a start that Weavr would not show waits, and nothing of such a rule is done before the yes", async () => {
+  const start_ = { kind: "start", open: false, agent: "a1", workspace: null, text: "Look" };
+  const app = await open([lent("changes", { then: [{ kind: "tell" }, start_] })], wishedNow(), { agents: agentsHere, terminals: [terminal("api", "done")], more: { may: { lines: "asks", start: "unseen" } } });
+  assert.deepEqual(steps(app)[0].map((step) => step.did ?? step.why ?? null), ["yes", null]);
+  await app.press("Look at it");
+  await app.press("Yes, do it");
+  assert.equal(app.of("start").length, 1);
+});
+
+test("the switch of Weavr is turned while the rule is at work: what is left waits", async () => {
+  const may = { lines: "asks", start: "asks" };
+  const app = await open([lent("changes", { then: [send("One"), send("Two")] })], wishedNow(), { terminals: [terminal("api", "done"), terminal("web", "done")], more: { may }, send: () => { may.lines = "unseen"; return true; } });
+  assert.deepEqual(app.of("send").map(([, line]) => line), ["One"]);
+  assert.deepEqual(steps(app)[0].map((step) => step.did ?? step.why), ["done", "yes"]);
+});
+
+test("a rule of somebody else that only tells needs no yes", async () => {
+  const app = await open([lent("changes", { name: "Tells" })], wishedNow());
+  assert.deepEqual(steps(app), [[{ kind: "tell", did: "done" }]]);
+});
+
+test("a yes is for one time and for what is still so; not to press is a no", async () => {
+  let node = pull(12, { wishes: [wish("w")] });
+  const app = await open([lent("changes", { then: [send()] })], { often: () => answer({ mine: [node] }), before: () => before(node) }, { terminals: [terminal("api", "done")] });
+  await app.press("Look at it");
+  await app.press("Back");
+  assert.deepEqual(app.of("send"), []);
+  await app.press("Look at it");
+  await app.press("Yes, do it");
+  node = pull(12, { wishes: [wish("w"), wish("w2", 0)] });
+  await app.pass(60000);
+  assert.equal(app.of("send").length, 1, "the next one waits again");
+  assert.ok(canPress(app, "Look at it"));
+  node = pull(12, { state: "MERGED" });
+  await app.press("Look at it");
+  assert.match(app.shows(), /not so any more/);
+  assert.ok(!canPress(app, "Yes, do it"));
+});
+
+test("its owner can end the asking in the rule, and nowhere else", async () => {
+  const app = await open([lent("changes", { on: false, then: [send()] }), rule("failed", { on: false })]);
+  await app.press("Change", 1);
+  assert.doesNotMatch(app.shows(), /Ask me each time/);
+  await app.press("Back");
+  await app.press("Change");
+  assert.match(app.shows(), /\[x\] Ask me each time/);
+  await app.press("Ask me each time");
+  await app.press("Save and turn on");
+  assert.equal(kept(app)[0].asks, false);
+  // Kept as it was where nobody touched it.
+  const other = await open([lent("changes", { on: false, then: [send()] })]);
+  await other.press("Change");
+  await other.press("Save and turn on");
+  assert.equal(kept(other)[0].asks, true);
+});
+
+test("a rule that still misses something opens when it is turned on", async () => {
+  const app = await open([lent("changes", { on: false, name: "Half", then: [{ kind: "start", open: true, agent: "", workspace: null, text: "x" }] })], {}, { agents: agentsHere });
+  await app.press("Half");
+  assert.match(app.shows(), /Choose an agent/);
+  assert.equal(kept(app)[0].on, false);
 });
